@@ -1,0 +1,14 @@
+# Only what backend/Dockerfile needs.
+*
+!package.json
+!package-lock.json
+!frontend/package.json
+!backend
+**/node_modules
+**/dist
+**/.env*
+**/tests
+**/__pycache__
+**/.pytest_cache
+backend/python-ocr/.venv
+backend/python-ocr/.models

@@ -1,0 +1,136 @@
+{
+  "01_flat": {
+    "fullName": "Eleanor Whitcombe",
+    "company": "Northgate Foods Ltd",
+    "designation": "Senior Procurement Manager",
+    "phones": [
+      "+441632960123",
+      "+447700900456"
+    ],
+    "emails": [
+      "eleanor.whitcombe@northgatefoods.example"
+    ],
+    "website": "www.northgatefoods.example",
+    "city": "Leeds",
+    "country": "United Kingdom"
+  },
+  "01_photo": {
+    "fullName": "Eleanor Whitcombe",
+    "company": "Northgate Foods Ltd",
+    "designation": "Senior Procurement Manager",
+    "phones": [
+      "+441632960123",
+      "+447700900456"
+    ],
+    "emails": [
+      "eleanor.whitcombe@northgatefoods.example"
+    ],
+    "website": "www.northgatefoods.example",
+    "city": "Leeds",
+    "country": "United Kingdom"
+  },
+  "02_flat": {
+    "fullName": "Tomas Petrauskas",
+    "company": "BALTIC HARVEST",
+    "designation": "Export Director",
+    "phones": [
+      "+37052123456",
+      "+37061234567"
+    ],
+    "emails": [
+      "tomas@balticharvest.example",
+      "sales@balticharvest.example"
+    ],
+    "city": "Vilnius",
+    "country": "Lithuania"
+  },
+  "02_photo": {
+    "fullName": "Tomas Petrauskas",
+    "company": "BALTIC HARVEST",
+    "designation": "Export Director",
+    "phones": [
+      "+37052123456",
+      "+37061234567"
+    ],
+    "emails": [
+      "tomas@balticharvest.example",
+      "sales@balticharvest.example"
+    ],
+    "city": "Vilnius",
+    "country": "Lithuania"
+  },
+  "03_flat": {
+    "fullName": "Priya Raman",
+    "company": "Lumen & Oak Studio",
+    "designation": "Head of Product Design",
+    "department": "Department of Digital Innovation",
+    "phones": [
+      "+12125550147"
+    ],
+    "emails": [
+      "priya@lumenoak.example"
+    ],
+    "website": "lumenoak.example",
+    "linkedin": "linkedin.com/in/priya-raman",
+    "city": "New York",
+    "state": "NY",
+    "country": "United States"
+  },
+  "03_photo": {
+    "fullName": "Priya Raman",
+    "company": "Lumen & Oak Studio",
+    "designation": "Head of Product Design",
+    "department": "Department of Digital Innovation",
+    "phones": [
+      "+12125550147"
+    ],
+    "emails": [
+      "priya@lumenoak.example"
+    ],
+    "website": "lumenoak.example",
+    "linkedin": "linkedin.com/in/priya-raman",
+    "city": "New York",
+    "state": "NY",
+    "country": "United States"
+  },
+  "05_flat": {
+    "fullName": "Hannah Lindqvist",
+    "phones": [
+      "+447700900654"
+    ],
+    "emails": [],
+    "company": "",
+    "website": "",
+    "address": ""
+  },
+  "09_rotated90": {
+    "fullName": "Tomas Petrauskas",
+    "company": "BALTIC HARVEST",
+    "designation": "Export Director",
+    "phones": [
+      "+37052123456",
+      "+37061234567"
+    ],
+    "emails": [
+      "tomas@balticharvest.example",
+      "sales@balticharvest.example"
+    ],
+    "city": "Vilnius",
+    "country": "Lithuania"
+  },
+  "10_upside_down": {
+    "fullName": "Eleanor Whitcombe",
+    "company": "Northgate Foods Ltd",
+    "designation": "Senior Procurement Manager",
+    "phones": [
+      "+441632960123",
+      "+447700900456"
+    ],
+    "emails": [
+      "eleanor.whitcombe@northgatefoods.example"
+    ],
+    "website": "www.northgatefoods.example",
+    "city": "Leeds",
+    "country": "United Kingdom"
+  }
+}

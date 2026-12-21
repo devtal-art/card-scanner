@@ -1,0 +1,28 @@
+{
+  "name": "cardcapture",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "concurrently -k -n ocr,api,web -c yellow,blue,green \"npm:ocr\" \"npm:dev -w backend\" \"npm:dev -w frontend\"",
+    "ocr": "node scripts/ocr.mjs",
+    "build": "npm run build -w frontend && npm run build -w backend",
+    "start": "concurrently -k -n ocr,api -c yellow,blue \"npm:ocr\" \"npm:start -w backend\"",
+    "create-user": "npm run create-user -w backend --",
+    "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend",
+    "test": "npm run test:ocr && npm test -w backend",
+    "test:ocr": "node scripts/ocr.mjs test",
+    "test:e2e": "npm run test:e2e -w backend"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
