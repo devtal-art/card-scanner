@@ -172,9 +172,12 @@ export const AppSettings = model<Settings>('Settings', settingsSchema, 'settings
 /** Only used with PHOTO_STORAGE=database. */
 export const Photos = model<Photo>('Photo', photoSchema, 'photos');
 
+/** Atlas gives out addresses without a database name, and MongoDB would then quietly use one called "test". */
+export const databaseName = (uri: string) => (/^mongodb(?:\+srv)?:\/\/[^/]+\/([^?]+)/.exec(uri)?.[1] ? undefined : 'cardcapture');
+
 export async function connect(uri: string) {
   mongoose.set('strictQuery', true);
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000, autoIndex: false });
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000, autoIndex: false, dbName: databaseName(uri) });
   await Promise.all(Object.values(mongoose.models).map((m) => m.createIndexes()));
 }
 

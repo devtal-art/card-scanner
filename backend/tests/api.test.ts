@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createFirstAdmin } from '../src/auth/service.js';
 import { config } from '../src/config.js';
-import { Activities, Contacts, DuplicateReviews, OcrJobs, Photos, Scans, upgradeData, Users } from '../src/db/models.js';
+import { Activities, Contacts, databaseName, DuplicateReviews, OcrJobs, Photos, Scans, upgradeData, Users } from '../src/db/models.js';
 import { phoneKey } from '../src/lib/normalise.js';
 import { ocrQueue } from '../src/services/queues.js';
 import { processScan, recoverInterrupted } from '../src/services/scans.js';
@@ -88,6 +88,13 @@ describe('sign-in and permissions', () => {
   it('never returns password hashes', async () => {
     expect(JSON.stringify((await admin.get('/users')).body)).not.toMatch(/hash/i);
   });
+});
+
+describe('database address', () => {
+  it.each([
+    ['mongodb+srv://u:p@c.example.net/', 'cardcapture'], ['mongodb+srv://u:p@c.example.net', 'cardcapture'], ['mongodb+srv://u:p@c.example.net/?retryWrites=true', 'cardcapture'],
+    ['mongodb+srv://u:p@c.example.net/other?retryWrites=true', undefined], ['mongodb://127.0.0.1:27017/cardcapture', undefined],
+  ])('%s', (uri, name) => { expect(databaseName(uri)).toBe(name); });
 });
 
 describe('the first admin', () => {

@@ -4,7 +4,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://backend-address-not-set.invalid/api/:path*"
+      "destination": "https://card-scanner-2-h531.onrender.com/api/:path*"
     },
     {
       "source": "/((?!api/|.*\\.).*)",
