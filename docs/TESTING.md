@@ -4,8 +4,8 @@
 
 | Suite | Result |
 | --- | --- |
-| OCR service: rules, image checks and reading the test cards | 42 passed |
-| Backend API with a real MongoDB, once with photos in a folder and once in the database | 84 passed (42 each) |
+| OCR service: rules, image checks and reading the test cards | 52 passed |
+| Backend API with a real MongoDB, once with photos in a folder and once in the database | 98 passed (49 each) |
 | Browser: built app, real OCR, simulated camera | 23 passed |
 
 ## The requested tests

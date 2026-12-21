@@ -24,5 +24,5 @@ services:
         value: "true"
       - key: TRUST_PROXY # Vercel, Cloudflare and Render. See "Check after the first deploy" in docs/DEPLOY.md
         value: "3"
-      - key: DEFAULT_PHONE_REGION # country for phone numbers printed without a country code
-        value: GB
+      - key: DEFAULT_PHONE_REGION # countries for phone numbers printed without a country code, most likely first
+        value: GB,IN

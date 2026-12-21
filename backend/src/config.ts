@@ -21,7 +21,7 @@ const schema = z.object({
   OCR_URL: z.string().default('http://127.0.0.1:8001'),
   OCR_SERVICE_TOKEN: z.string().trim().default(''),
   OCR_TIMEOUT_SECONDS: z.coerce.number().default(300),
-  DEFAULT_PHONE_REGION: z.string().regex(/^[A-Z]{2}$/).default('GB'),
+  DEFAULT_PHONE_REGION: z.string().regex(/^[A-Z]{2}(,[A-Z]{2})*$/, 'Use two-letter countries separated by commas, such as GB,IN').default('GB,IN'),
   PHOTO_STORAGE: z.enum(['folder', 'database']).default('folder'),
   STORAGE_DIR: z.string().default('storage'),
   MAX_IMAGE_MB: z.coerce.number().positive().default(8),

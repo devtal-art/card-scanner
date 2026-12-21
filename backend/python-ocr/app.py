@@ -64,7 +64,7 @@ def process_side(upload: UploadFile, region: str) -> tuple[dict, dict]:
 
 @app.post("/v1/extract", dependencies=[Depends(authorise)])
 def extract(front: UploadFile = File(...), back: UploadFile | None = File(default=None),
-            region: str = Form(default=config.DEFAULT_PHONE_REGION, pattern=r"^[A-Z]{2}$")):
+            region: str = Form(default=config.DEFAULT_PHONE_REGION, pattern=r"^[A-Z]{2}(,[A-Z]{2})*$")):
     with one_at_a_time:
         started = time.perf_counter()
         front_side, front_fields = process_side(front, region)

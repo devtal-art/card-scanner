@@ -18,7 +18,7 @@ mkdirSync(shots, { recursive: true });
 Object.assign(process.env, {
   NODE_ENV: 'test', APP_SECRET: 'e2e-secret-e2e-secret-e2e-secret-1234', STORAGE_DIR: 'storage/test', OCR_URL: 'http://127.0.0.1:18002', OCR_SERVICE_TOKEN: 'e2e-token',
   MONGODB_URI: process.env.TEST_MONGODB_URI ?? 'mongodb://127.0.0.1:27017/cardcapture_test_e2e',
-  PHOTO_STORAGE: 'database', DEFAULT_PHONE_REGION: 'GB',
+  PHOTO_STORAGE: 'database', DEFAULT_PHONE_REGION: 'GB,IN',
 });
 
 const { chromium } = await import('playwright-core');

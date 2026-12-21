@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { config } from '../src/config.js';
 import { Activities, Contacts, DuplicateReviews, OcrJobs, Photos, Scans, upgradeData, Users } from '../src/db/models.js';
+import { phoneKey } from '../src/lib/normalise.js';
 import { ocrQueue } from '../src/services/queues.js';
 import { processScan, recoverInterrupted } from '../src/services/scans.js';
 import { FakeOcr } from './fakes.js';
@@ -86,6 +87,13 @@ describe('sign-in and permissions', () => {
   it('never returns password hashes', async () => {
     expect(JSON.stringify((await admin.get('/users')).body)).not.toMatch(/hash/i);
   });
+});
+
+describe('phone numbers without a country code', () => {
+  it.each([
+    ['98765 43210', '+919876543210'], ['098765 43210', '+919876543210'], ['+91 98765 43210', '+919876543210'],
+    ['07700 900123', '+447700900123'], ['020 7946 0018', '+442079460018'], ['+44 7700 900123', '+447700900123'], ['123', '123'],
+  ])('%s is read as %s', (typed, expected) => { expect(phoneKey(typed)).toBe(expected); });
 });
 
 describe('photos', () => {

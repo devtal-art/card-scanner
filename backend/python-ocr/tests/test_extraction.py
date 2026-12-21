@@ -74,6 +74,28 @@ def test_phone_region_comes_from_the_card():
     assert f["phones"][0]["e164"] == "+12125550147"
 
 
+@pytest.mark.parametrize("rows,expected", [
+    (["98765 43210"], "+919876543210"),                       # ten digits without a 0
+    (["098765 43210"], "+919876543210"),                      # 09 is not an ordinary UK number
+    (["91-98765 43210"], "+919876543210"),
+    (["07700 900123"], "+447700900123"),
+    (["020 7946 0018", "London SW1A 1AA"], "+442079460018"),
+    (["020 2612 3456", "Pune - 411001"], "+912026123456"),    # the same shape as a London number
+    (["020 2612 3456", "www.studio.co.in"], "+912026123456"),
+    (["020 2612 3456", "+91 98765 43210"], "+912026123456"),  # the other number shows the country
+    (["98765 43210", "London SW1A 1AA"], "+919876543210"),    # an Indian mobile on a UK card
+])
+def test_uk_and_indian_numbers_are_told_apart(rows, expected):
+    f = extract(card(*[(0, 40 * i, 30, t) for i, t in enumerate(rows)]), default_region="GB,IN")
+    assert f["phones"][0]["e164"] == expected
+    assert len(f["phones"]) == sum(t.replace("+", "")[0].isdigit() for t in rows)
+
+
+def test_number_that_fits_both_countries_is_marked_for_checking():
+    phone = extract(card((0, 0, 30, "07911 123456")), default_region="GB,IN")["phones"][0]
+    assert (phone["e164"], phone["certainty"]) == ("+447911123456", "weak")
+
+
 def test_social_links():
     f = extract(card((0, 0, 30, "linkedin.com/in/someone"), (0, 40, 30, "instagram.com/shop"), (0, 80, 30, "www.shop.example")))
     assert value(f, "linkedin") == "linkedin.com/in/someone"

@@ -14,6 +14,6 @@ def _get(name: str, default: str) -> str:
 
 MODELS = HERE / ".models"
 OCR_SERVICE_TOKEN = _get("OCR_SERVICE_TOKEN", "")
-DEFAULT_PHONE_REGION = _get("DEFAULT_PHONE_REGION", "GB").upper()
+DEFAULT_PHONE_REGION = _get("DEFAULT_PHONE_REGION", "GB,IN").upper()
 MAX_IMAGE_BYTES = int(_get("MAX_IMAGE_MB", "8")) * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000  # keeps memory use low; the app sends photos of up to 2400 pixels a side

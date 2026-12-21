@@ -22,7 +22,7 @@ export function SettingsPage() {
           <Card title="Text reading" icon="bi-card-text">
             {s.ocr?.ok ? <dl className="cc-facts is-narrow">
               <div><dt>Status</dt><dd><Badge tone="success" icon="bi-check-circle">Running</Badge></dd></div><div><dt>Engine</dt><dd>{s.ocr.engine}</dd></div>
-              <div><dt>Phone numbers without a country code</dt><dd>Read as {s.phoneRegion}, unless the card shows another country</dd></div>
+              <div><dt>Phone numbers without a country code</dt><dd>Read as {s.phoneRegion?.split(',').join(' or ')}, unless the card shows another country</dd></div>
             </dl> : <Alert tone="danger">The text reading service is not running. New cards will wait until it starts.</Alert>}
           </Card>
           <Activity />

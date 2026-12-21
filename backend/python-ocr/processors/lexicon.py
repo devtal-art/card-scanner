@@ -47,6 +47,9 @@ POSTCODE_RES = {
     "PLAIN": re.compile(r"\b\d{5,6}\b"),
 }
 
+# "Pune - 411001" or "Mumbai 400 001"
+INDIAN_PIN_RE = re.compile(r"[A-Za-z]{3,}\)?\s*[-–,]?\s*[1-9]\d{2} ?\d{3}\b(?!\s*\d)")
+
 US_STATES = set("""AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND
 OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY""".split())
 

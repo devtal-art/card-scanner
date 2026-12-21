@@ -12,10 +12,14 @@ export const tokens = (value: string) => [
   ...new Set(value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1)),
 ];
 
-export function phoneKey(value: string, region = config.DEFAULT_PHONE_REGION): string {
-  const parsed = parsePhoneNumberFromString(value, region as CountryCode);
-  if (parsed?.isPossible()) return parsed.number;
-  return value.replace(/\D/g, '');
+/** The number with its country code. Without one, the first usual country it fits is used, by the same rules as the OCR service. */
+export function phoneKey(value: string, regions = config.DEFAULT_PHONE_REGION): string {
+  const parsed = regions.split(',').map((region) => ({ region, number: parsePhoneNumberFromString(value, region as CountryCode) }));
+  // UK numbers are written with a leading 0, and 09 is only used for premium lines. Indian mobiles often look like either.
+  const written = (region: string) => region !== 'GB' || /^[\s(]*(\+|0(?!\s*9))/.test(value);
+  const ukMobile = (region: string) => region === 'GB' && /^07\d{9}$/.test(value.replace(/\D/g, ''));
+  const best = parsed.find(({ region, number }) => (number?.isValid() && written(region)) || (number && ukMobile(region))) ?? parsed.find(({ number }) => number?.isPossible());
+  return best?.number?.number ?? value.replace(/\D/g, '');
 }
 
 /** Sørensen-Dice similarity of two already-normalised strings, 0 to 1. */

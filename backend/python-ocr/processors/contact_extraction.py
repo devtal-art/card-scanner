@@ -151,8 +151,8 @@ def extract_links(lines, out):
             line.used = True
 
 
-def find_region(lines, out, default):
-    """Country used to read phone numbers that have no +code."""
+def find_region(lines, out, usual):
+    """Country the card itself points to, for phone numbers that have no +code. None when there is no clue."""
     for line in reversed(lines):
         for segment in line.text.split(","):
             hit = lx.COUNTRIES.get(segment.strip(" .").lower())
@@ -169,16 +169,51 @@ def find_region(lines, out, default):
         region = lx.TLD_REGION.get(domain.rsplit(".", 1)[-1])
         if region:
             return region
-    return default
+    if "IN" in usual and (lx.INDIAN_PIN_RE.search(text) or any(d.endswith(".in") for d in domains)):
+        return "IN"
+    # Another number on the card may show its country.
+    codes = {region for region in usual if re.search(rf"\+\s?{phonenumbers.country_code_for_region(region)}\b", text)}
+    return codes.pop() if len(codes) == 1 else None
 
 
-def extract_phones(lines, out, region):
+def _fits(match, region) -> bool:
+    """A real number of this country, written the way people there write it."""
+    printed = match.raw_string.strip(" (")
+    if region == "GB" and re.fullmatch(r"07\d{9}", re.sub(r"\D", "", printed)):
+        return True  # the shape of every UK mobile, including ones too new for the phone number library
+    if not phonenumbers.is_valid_number(match.number):
+        return False
+    # UK numbers are printed with a leading 0, and 09 is only used for premium lines. Indian mobiles often look like either.
+    return region != "GB" or printed.startswith("+") or (printed.startswith("0") and not printed.startswith("09"))
+
+
+def find_numbers(text, regions):
+    """Phone numbers in a line, each with whether it is valid and whether another usual country fits just as well."""
+    found = []
+    for region in regions:
+        for match in phonenumbers.PhoneNumberMatcher(text, region, leniency=phonenumbers.Leniency.POSSIBLE):
+            fits = _fits(match, region)
+            same = [f for f in found if match.start < f["match"].end and f["match"].start < match.end]
+            if not same:
+                found.append({"match": match, "fits": fits, "unsure": False})
+            elif fits and not any(f["fits"] for f in same):
+                found = [f for f in found if f not in same] + [{"match": match, "fits": True, "unsure": False}]
+            elif fits and any(f["match"].number != match.number for f in same):
+                same[0]["unsure"] = True
+    return sorted(found, key=lambda f: f["match"].start)
+
+
+def extract_phones(lines, out, usual):
+    card = find_region(lines, out, usual)
+    # The card's own country goes first. The usual ones still count when it is one of them: a card can list two offices.
+    regions = [card] if card and card not in usual else sorted(usual, key=lambda r: r != card)
     seen = set()
     for line in lines:
         if REGISTRATION_RE.search(line.text) or "@" in line.text:
             continue
         text = line.text.replace("(0)", " ")
-        for match in phonenumbers.PhoneNumberMatcher(text, region, leniency=phonenumbers.Leniency.POSSIBLE):
+        for item in find_numbers(text, regions):
+            match, unsure = item["match"], item["unsure"] and not card
             number = match.number
             if len(str(number.national_number)) < 7:
                 continue
@@ -191,8 +226,9 @@ def extract_phones(lines, out, region):
             if not label and valid and phonenumbers.number_type(number) == phonenumbers.PhoneNumberType.MOBILE:
                 label = "mobile"
             sure = valid or label or match.raw_string.strip().startswith("+")
+            basis = "Fits more than one country, so check the country code" if unsure else "Valid phone number" if valid else "Looks like a phone number"
             item = result(phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.INTERNATIONAL), line,
-                          "strong" if sure else "moderate", "Valid phone number" if valid else "Looks like a phone number")
+                          "weak" if unsure else "strong" if sure else "moderate", basis)
             out["phones"].append({**item, "label": label, "e164": e164})
             line.used = True
 
@@ -487,7 +523,7 @@ def extract(raw_lines: list[dict], default_region: str = config.DEFAULT_PHONE_RE
     lines = build_lines(raw_lines)
     out = {f: None for f in SCALARS} | {f: [] for f in LISTS}
     extract_links(lines, out)
-    extract_phones(lines, out, find_region(lines, out, default_region))
+    extract_phones(lines, out, default_region.split(","))
     extract_address(lines, out)
     extract_people(lines, out)
     out["additionalInfo"] = "\n".join(l.text for l in lines if not l.used and len(squash(l.text)) > 1

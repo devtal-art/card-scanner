@@ -23,7 +23,7 @@ def reader():
 @pytest.mark.parametrize("name", TRUTH)
 def test_every_field_is_read(reader, name):
     image, _ = prepare(decode((CARDS / f"{name}.jpg").read_bytes()), reader.orientation)
-    fields = extract(reader.read(image)[0], "GB")
+    fields = extract(reader.read(image)[0], "GB,IN")
     for field, want in TRUTH[name].items():
         got = fields[field]
         if isinstance(want, list):
