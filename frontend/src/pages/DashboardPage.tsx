@@ -9,7 +9,7 @@ export function DashboardPage() {
   const { user } = useSession();
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
-  const stats = useLoad(() => get<Stats>(`/dashboard/stats?${query({ since: midnight.toISOString() })}`), []);
+  const stats = useLoad(() => get<Stats>(`/dashboard/stats?${query({ since: midnight.toISOString() })}`), [], 'dashboard');
   const mine = user.role === 'admin' ? '' : 'Your ';
   const label = (text: string) => (mine ? mine + text.toLowerCase() : text);
   return (

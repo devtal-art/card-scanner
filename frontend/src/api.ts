@@ -7,12 +7,27 @@ export class ApiError extends Error {
 }
 
 export const BASE = '/api/v1/cardcapture';
+
+/** Lists already shown, kept in memory only, so that coming back to a page is instant while it refreshes. Any change empties it. */
+const seen = new Map<string, unknown>();
+let changes = 0;
+export const lastSeen = <T,>(key: string) => seen.get(key) as T | undefined;
+export const forgetSeen = () => { changes++; seen.clear(); };
+/** Runs a load and remembers its answer, unless something was changed in the meantime. */
+export async function remember<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const before = changes;
+  const data = await load();
+  if (before === changes) seen.set(key, data);
+  return data;
+}
+
 let onSignedOut = () => {};
 export const whenSignedOut = (callback: () => void) => { onSignedOut = callback; };
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, timeout = 30_000): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, timeout = 90_000): Promise<T> { // a sleeping server needs up to a minute to start
   const form = body instanceof FormData;
   let response: Response;
+  if (method !== 'GET') forgetSeen();
   try {
     response = await fetch(BASE + path, {
       method, body: body === undefined ? undefined : form ? body : JSON.stringify(body), signal: AbortSignal.timeout(timeout),
@@ -20,6 +35,8 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, timeo
     });
   } catch {
     throw new ApiError(0, 'offline', 'CardCapture could not be reached. Check your connection.');
+  } finally {
+    if (method !== 'GET') forgetSeen(); // also drops lists that were loading while the change was made
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => null);

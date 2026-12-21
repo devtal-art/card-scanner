@@ -38,7 +38,8 @@ export interface Contact extends ContactFields {
 }
 
 export interface Quality { width: number; height: number; sharpness: number; brightness: number; contrast: number; cardOutlineFound: boolean; warnings: { code: string; message: string }[] }
-export interface ScanImage { key: string; processedKey: string; width: number; height: number; source: 'camera' | 'upload'; quality: Quality | null; uploadedAt: Date }
+/** thumbnail: a tiny copy kept inside the scan, so lists do not have to fetch whole photos. Missing on scans made before it existed. */
+export interface ScanImage { key: string; processedKey: string; thumbnail?: string; width: number; height: number; source: 'camera' | 'upload'; quality: Quality | null; uploadedAt: Date }
 export interface Extracted { value: string; ocrConfidence: number; certainty: 'strong' | 'moderate' | 'weak'; basis: string; side?: Side; label?: string }
 export interface Extraction {
   fields: Record<string, Extracted | Extracted[] | string | null>;

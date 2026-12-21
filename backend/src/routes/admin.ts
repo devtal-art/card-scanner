@@ -5,7 +5,7 @@ import { config } from '../config.js';
 import { Activities, Users, type Activity, type User } from '../db/models.js';
 import { hashPassword } from '../lib/crypto.js';
 import { conflict, invalid, isDuplicateKey, notFound } from '../lib/errors.js';
-import { presentActivity, record } from '../services/activity.js';
+import { forgetNames, presentActivity, record } from '../services/activity.js';
 import { health } from '../services/ocr.js';
 import { getSettings, saveSettings } from '../services/settings.js';
 import { parse } from '../services/validation.js';
@@ -15,13 +15,16 @@ import { admin, me, paging, param } from './http.js';
 export const adminRoutes = Router();
 
 // ---------------------------------------------------------------- settings
+/** Only the categories, for the forms and filters that need nothing else. */
+adminRoutes.get('/categories', async (_req, res) => { res.json((await getSettings()).categories); });
+
 adminRoutes.get('/settings', async (req, res) => {
-  const settings = await getSettings();
   if (req.user.role !== 'admin') {
-    res.json({ categories: settings.categories });
+    res.json(await getSettings());
     return;
   }
-  res.json({ ...settings, ocr: await health(), phoneRegion: config.DEFAULT_PHONE_REGION });
+  const [settings, ocr] = await Promise.all([getSettings(), health()]);
+  res.json({ ...settings, ocr, phoneRegion: config.DEFAULT_PHONE_REGION });
 });
 
 const settingsBody = z.object({
@@ -67,6 +70,7 @@ adminRoutes.put('/users/:id', admin, async (req, res) => {
   const { password: next, ...set } = body;
   const user = await Users.findByIdAndUpdate(id, { $set: { ...set, ...(next && { passwordHash: await hashPassword(next) }) } }, { returnDocument: 'after' }).lean<User>();
   if (!user) throw notFound('That user');
+  forgetNames();
   if (next || body.active === false) await endSessions(id);
   if (next && id === me(req)) await openSession(res, req.user);
   await record(me(req), 'user.updated', 'user', id, { ...set, ...(next && { password: 'reset' }) });

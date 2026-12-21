@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { ApiError, get, post, whenSignedOut } from './api';
+import { ApiError, forgetSeen, get, post, whenSignedOut } from './api';
 import { uploadWaiting, useCaptures } from './offline';
 import { ContactPage, NewContactPage } from './pages/ContactPage';
 import { ContactsPage } from './pages/ContactsPage';
@@ -27,33 +27,35 @@ function useUploader(user: User | null, setOffline: (offline: boolean) => void) 
   const waiting = useCaptures(user?.id).filter((c) => !c.problem).length;
   const toast = useToast();
   const running = useRef(false);
-  const run = useCallback(async () => {
+  const run = useCallback(async (opening = false) => {
     if (!user || running.current) return;
     running.current = true;
     try {
       const done = await uploadWaiting(user.id);
       if (done.length) toast(`${done.length === 1 ? 'One saved card was' : `${done.length} saved cards were`} uploaded. Review ${done.length === 1 ? 'it' : 'them'} in Scan History.`);
+      if (opening) return; // App is already asking the server who is signed in
       setOffline(!(await get('/auth/me').then(() => true, (e) => !(e instanceof ApiError && e.offline))));
     } finally {
       running.current = false;
     }
   }, [user, toast, setOffline]);
   useEffect(() => {
-    void run();
+    void run(true);
+    const back = () => void run();
     const visible = () => { if (document.visibilityState === 'visible') void run(); };
     const lost = () => setOffline(true);
-    window.addEventListener('online', run);
+    window.addEventListener('online', back);
     window.addEventListener('offline', lost);
     document.addEventListener('visibilitychange', visible);
     return () => {
-      window.removeEventListener('online', run);
+      window.removeEventListener('online', back);
       window.removeEventListener('offline', lost);
       document.removeEventListener('visibilitychange', visible);
     };
   }, [run, setOffline]);
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(run, 30_000);
+    const timer = setInterval(() => void run(), 30_000);
     return () => clearInterval(timer);
   }, [waiting, run]);
 }
@@ -130,13 +132,15 @@ const remembered = (): User | null => {
 };
 
 export function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [state, setState] = useState<'loading' | 'ready'>('loading');
+  // Whoever used the app last sees it at once. The server still checks every request, so an ended session goes to the sign-in page.
+  const [user, setUser] = useState<User | null>(remembered);
+  const [checking, setChecking] = useState(true);
   const [offline, setOffline] = useState(false);
   const navigate = useNavigate();
 
   const signedIn = useCallback((next: User | null) => {
-    setUser(next);
+    setUser((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next));
+    if (!next) forgetSeen();
     // Only the user's own name and role, so the scanner can open without a connection.
     if (next) localStorage.setItem(REMEMBERED, JSON.stringify(next));
     else localStorage.removeItem(REMEMBERED);
@@ -145,12 +149,12 @@ export function App() {
   useEffect(() => {
     whenSignedOut(() => signedIn(null));
     void get<User>('/auth/me').then(signedIn, (error) => {
-      if (error instanceof ApiError && error.offline) { setUser(remembered()); setOffline(true); } else signedIn(null);
-    }).finally(() => setState('ready'));
+      if (error instanceof ApiError && error.offline) setOffline(true); else signedIn(null);
+    }).finally(() => setChecking(false));
   }, [signedIn]);
   useUploader(user, setOffline);
 
-  if (state === 'loading') return <Loading />;
+  if (!user && checking) return <Loading />;
   if (!user) return <LoginPage onSignedIn={signedIn} offline={offline} />;
   const signOut = async () => { await post('/auth/logout').catch(() => {}); signedIn(null); navigate('/'); };
   return <SessionContext value={{ user, offline, signOut }}><Shell /></SessionContext>;

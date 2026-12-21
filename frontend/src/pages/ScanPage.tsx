@@ -24,7 +24,7 @@ export function ScanPage() {
 
   useEffect(() => {
     if (status !== 'processing' && status !== 'approved') return;
-    const timer = setInterval(reload, status === 'processing' ? 1200 : 5000);
+    const timer = setInterval(reload, status === 'processing' ? 2500 : 5000); // asking more often would slow the reading down
     return () => clearInterval(timer);
   }, [status, reload]);
 
@@ -98,7 +98,7 @@ function Reading({ scan, onChange }: { scan: Scan; onChange: (scan: Scan) => voi
   const complete = sidesOf(scan).every((s) => scan.images[s]);
   return (
     <Card>
-      {processing ? <div className="cc-reading" role="status"><span className="lh-loader-ring" /><h2>Reading the card</h2><p>This usually takes a few seconds. You can leave this page and come back from Scan History.</p></div>
+      {processing ? <div className="cc-reading" role="status"><span className="lh-loader-ring" /><h2>Reading the card</h2><p>This can take up to half a minute. You can leave this page and come back from Scan History.</p></div>
         : <Alert tone="info">{complete ? 'The photos are ready, but the card has not been read yet.' : 'A photo is missing. Add it to continue.'}</Alert>}
       <Photos scan={scan} onChange={onChange} />
       {!processing && <div className="cc-actions cc-submit"><Action icon="bi-card-text" disabled={!complete} run={async () => onChange(await post<Scan>(`/scans/${scan.id}/extract`))}>Read card</Action></div>}
@@ -112,7 +112,7 @@ function Review({ scan, onChange }: { scan: Scan; onChange: (scan: Scan) => void
   const [touched, setTouched] = useState(new Set<string>());
   const [resolved, setResolved] = useState(new Set(scan.review?.resolvedConflicts ?? []));
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const settings = useLoad(() => get<{ categories: string[] }>('/settings'), []);
+  const categories = useLoad(() => get<string[]>('/categories'), [], 'categories');
   const form = useRef<HTMLDivElement>(null);
   const toast = useToast();
   const conflicts = scan.extraction?.conflicts ?? [];
@@ -157,7 +157,7 @@ function Review({ scan, onChange }: { scan: Scan; onChange: (scan: Scan) => void
         <div className="cc-review-photos"><Card title="Card" icon="bi-image"><Photos scan={scan} onChange={onChange} /></Card></div>
         <div ref={form}>
           <Card title="Check the details" icon="bi-pencil-square">
-            <ContactForm value={fields} onChange={change} errors={errors} categories={settings.data?.categories ?? []} scan={scan} touched={touched} conflicts={conflictUi} />
+            <ContactForm value={fields} onChange={change} errors={errors} categories={categories.data ?? []} scan={scan} touched={touched} conflicts={conflictUi} />
           </Card>
           {scan.extraction && <HowRead scan={scan} />}
         </div>

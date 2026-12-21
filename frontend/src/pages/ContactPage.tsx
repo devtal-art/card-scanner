@@ -12,7 +12,7 @@ function Editor({ start, save, onSaved, onCancel }: { start: Fields; save: (fiel
   const [fields, setFields] = useState(start);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [matches, setMatches] = useState<Match[] | null>(null);
-  const settings = useLoad(() => get<{ categories: string[] }>('/settings'), []);
+  const categories = useLoad(() => get<string[]>('/categories'), [], 'categories');
   const submit = async (ignoreDuplicates: boolean) => {
     try {
       onSaved(await save(fields, ignoreDuplicates));
@@ -28,7 +28,7 @@ function Editor({ start, save, onSaved, onCancel }: { start: Fields; save: (fiel
   };
   return (
     <Card title="Contact details" icon="bi-pencil-square">
-      <ContactForm value={fields} onChange={change} errors={errors} categories={settings.data?.categories ?? []} />
+      <ContactForm value={fields} onChange={change} errors={errors} categories={categories.data ?? []} />
       <div className="cc-actions cc-submit"><Action variant="secondary" run={onCancel}>Cancel</Action><Action icon="bi-check-lg" run={() => submit(false)}>Save contact</Action></div>
       {matches && (
         <Modal title="This may be a duplicate" onClose={() => setMatches(null)}>

@@ -47,12 +47,6 @@ def health():
     return {"status": "ok", "engine": state["reader"].name}
 
 
-@app.post("/v1/quality", dependencies=[Depends(authorise)])
-def quality(image: UploadFile = File(...)):
-    with one_at_a_time:
-        return imaging.assess_quality(load(image))
-
-
 def process_side(upload: UploadFile, region: str) -> tuple[dict, dict]:
     reader = state["reader"]
     prepared, meta = imaging.prepare(load(upload), reader.orientation)

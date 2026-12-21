@@ -22,8 +22,9 @@ export function HistoryPage() {
   const [params, setParams] = useSearchParams();
   const [status, person, page] = [params.get('status') ?? '', params.get('userId') ?? '', Number(params.get('page')) || 1];
   const set = (next: Record<string, string | number>) => setParams(new URLSearchParams(query({ status, userId: person, ...next })), { replace: true });
-  const list = useLoad(() => get<Page & { scans: ScanRow[] }>(`/scans?${query({ status, userId: person, page })}`), [status, person, page]);
-  const people = useLoad(() => (user.role === 'admin' ? get<{ id: string; name: string }[]>('/users/names') : Promise.resolve([])), [user.role]);
+  const address = `/scans?${query({ status, userId: person, page })}`;
+  const list = useLoad(() => get<Page & { scans: ScanRow[] }>(address), [address], address);
+  const people = useLoad(() => (user.role === 'admin' ? get<{ id: string; name: string }[]>('/users/names') : Promise.resolve([])), [user.role], 'people');
   return (
     <>
       <PageHeader icon="bi-clock-history" title="Scan History" desc={user.role === 'admin' ? 'Every card scanned by the team.' : 'Every card you have scanned.'} />

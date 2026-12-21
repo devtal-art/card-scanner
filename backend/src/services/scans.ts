@@ -41,7 +41,7 @@ export async function createScan(user: User, clientScanId: string, cardType: Car
     try {
       const scan = await Scans.create({ _id: newId('SC'), clientScanId, cardType, userId: id(user) });
       await record(id(user), 'scan.created', 'scan', scan._id, { cardType });
-      return await reload(scan._id);
+      return scan.toObject();
     } catch (error) {
       if (!isDuplicateKey(error)) throw error;
       const other = await existing();
@@ -76,7 +76,8 @@ export async function addImage(scan: Scan, side: Side, data: Buffer, source: 'ca
   const key = `scans/${scan._id}/${side}-${randomBytes(6).toString('hex')}.${extension}`;
   await storage.put(key, data);
   const { width, height } = meta.autoOrient;
-  const image = { key, processedKey: '', width, height, source, quality: await ocr.quality(data), uploadedAt: new Date() };
+  const image = { key, processedKey: '', width, height, source, quality: null, uploadedAt: new Date() };
+  // Quality is measured when the card is read; the browser has already given advice on the photo.
   // A new photo makes earlier results out of date. The other side's photo is left alone.
   const updated = await advance(scan._id, EDITABLE, { ...RESET, [`images.${side}`]: image, 'timeline.uploadedAt': new Date() });
   if (!updated) {
@@ -111,24 +112,31 @@ export async function startExtraction(scan: Scan) {
   return updated;
 }
 
+/** Twice the size lists show it at, for sharp screens. About 3 KB. */
+const thumbnail = (photo: Buffer) =>
+  sharp(photo).resize(124, 76, { fit: 'cover' }).jpeg({ quality: 65 }).toBuffer().then((small) => `data:image/jpeg;base64,${small.toString('base64')}`, () => '');
+
 /** Queue handler: run OCR for a scan and store the result. */
 export async function processScan(scanId: string): Promise<string> {
   const scan = await Scans.findById(scanId).lean<Scan>();
   if (!scan || scan.status !== 'processing' || !scan.images.front) return 'skipped';
   const { front, back } = scan.images;
-  const result = await ocr.extract({ front: await storage.read(front.key), ...(back && { back: await storage.read(back.key) }) });
+  const [frontPhoto, backPhoto] = await Promise.all([storage.read(front.key), back ? storage.read(back.key) : undefined]);
+  const result = await ocr.extract({ front: frontPhoto, back: backPhoto });
 
   const images: Record<string, unknown> = {};
-  for (const side of ['front', 'back'] as const) {
+  await Promise.all((['front', 'back'] as const).map(async (side) => {
     const output = result.sides[side];
-    if (!output) continue;
+    if (!output) return;
+    const photo = Buffer.from(output.processedImage, 'base64');
     const processedKey = `scans/${scan._id}/${side}-${randomBytes(6).toString('hex')}-ocr.jpg`;
-    await storage.put(processedKey, Buffer.from(output.processedImage, 'base64'));
+    await storage.put(processedKey, photo);
     images[`images.${side}.processedKey`] = processedKey;
     images[`images.${side}.quality`] = output.quality;
+    if (side === 'front') images['images.front.thumbnail'] = await thumbnail(photo);
     const previous = scan.images[side]?.processedKey;
     if (previous) await storage.remove(previous);
-  }
+  }));
   const strip = (side: ocr.OcrSide | null) => side && {
     lines: side.lines, steps: side.steps, width: side.width, height: side.height, seconds: side.ocrSeconds,
   };
@@ -264,8 +272,7 @@ export async function finalise(scan: Scan): Promise<Scan> {
       throw conflict('stale', 'That contact changed while this scan was being saved. Check the values again.');
     }
   }
-  await advance(scan._id, ['approved'], { status: 'saved', contactId, 'timeline.savedAt': new Date() });
-  return reload(scan._id);
+  return (await advance(scan._id, ['approved'], { status: 'saved', contactId, 'timeline.savedAt': new Date() })) ?? reload(scan._id);
 }
 
 /** Finish scans that were interrupted, for example by a restart between two steps. */
@@ -290,7 +297,7 @@ export async function presentScan(scan: Scan) {
     const i = scan.images[side];
     return i && {
       url: signedUrl(i.key), processedUrl: signedUrl(i.processedKey), width: i.width, height: i.height, source: i.source,
-      warnings: i.quality?.warnings ?? [], checked: Boolean(i.quality),
+      warnings: i.quality?.warnings ?? [],
     };
   };
   return {
@@ -321,7 +328,7 @@ export async function listScans(user: User, q: { status?: string; userId?: strin
     scans: rows.map((s) => ({
       id: s._id, cardType: s.cardType, status: s.status, by: names[s.userId] ?? 'Former user', createdAt: s.createdAt, contactId: s.contactId,
       name: value(s, 'fullName'), company: value(s, 'company'), decision: s.decision?.action ?? null, error: s.error?.message ?? null,
-      thumbnail: signedUrl(s.images.front?.processedKey || s.images.front?.key || ''),
+      thumbnail: s.images.front?.thumbnail || signedUrl(s.images.front?.processedKey || s.images.front?.key || ''),
     })),
   };
 }

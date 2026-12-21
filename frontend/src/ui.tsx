@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { messageOf } from './api';
+import { lastSeen, messageOf, remember } from './api';
 import type { ScanStatus, User } from './types';
 
 // ---------------------------------------------------------------- session
@@ -8,28 +8,34 @@ export const SessionContext = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionContext)!;
 
 // ---------------------------------------------------------------- loading data
-export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
-  const [state, setState] = useState<{ data?: T; error?: unknown; loading: boolean }>({ loading: true });
+/** With a key, the last answer is shown at once while a new one loads. Use it for lists, never for something being edited. */
+export function useLoad<T>(load: () => Promise<T>, deps: unknown[], key?: string) {
+  const [state, setState] = useState<{ data?: T; error?: unknown; loading: boolean }>(() => ({ data: key ? lastSeen<T>(key) : undefined, loading: true }));
   const latest = useRef(0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const run = useCallback(load, deps);
+  const run = useCallback(() => (key ? remember(key, load) : load()), [...deps, key]);
   const reload = useCallback(async () => {
     const turn = ++latest.current;
-    setState((s) => ({ ...s, loading: true }));
+    setState((s) => ({ ...s, data: (key && lastSeen<T>(key)) || s.data, loading: true }));
     try {
       const data = await run();
       if (turn === latest.current) setState({ data, loading: false }); // ignore answers that arrive out of order
     } catch (error) {
       if (turn === latest.current) setState((s) => ({ data: s.data, error, loading: false }));
     }
-  }, [run]);
+  }, [run, key]);
   useEffect(() => { void reload(); return () => { latest.current++; }; }, [reload]);
   const set = useCallback((data: T) => setState({ data, loading: false }), []);
   return { ...state, reload, set };
 }
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
-  return <div className="cc-loading" role="status"><span className="lh-loader-ring" /><span>{label}…</span></div>;
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 5000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <div className="cc-loading" role="status"><span className="lh-loader-ring" /><span>{slow ? 'Still loading. After a quiet spell the server needs up to a minute to start' : `${label}…`}</span></div>;
 }
 export function Problem({ error, retry }: { error: unknown; retry?: () => void }) {
   return (

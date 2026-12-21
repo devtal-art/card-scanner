@@ -1,6 +1,6 @@
 import type { CookieOptions, NextFunction, Request, Response } from 'express';
 import { config } from '../config.js';
-import { Sessions, Users, type Role, type User } from '../db/models.js';
+import { Sessions, Users, type Role, type Session, type User } from '../db/models.js';
 import { checkPassword, hashPassword, randomToken, sha256 } from '../lib/crypto.js';
 import { AppError, forbidden } from '../lib/errors.js';
 
@@ -16,8 +16,10 @@ const cookie: CookieOptions = { httpOnly: true, sameSite: 'lax', secure: config.
 export async function openSession(res: Response, user: User) {
   const token = randomToken();
   // Only a hash is stored, so a copy of the database cannot be used to sign in.
-  await Sessions.create({ _id: sha256(token), userId: String(user._id), expiresAt: new Date(Date.now() + lifetime) });
-  await Users.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } }, { timestamps: false });
+  await Promise.all([
+    Sessions.create({ _id: sha256(token), userId: String(user._id), expiresAt: new Date(Date.now() + lifetime) }),
+    Users.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } }, { timestamps: false }),
+  ]);
   res.cookie(COOKIE, token, { ...cookie, maxAge: lifetime });
 }
 
@@ -31,11 +33,25 @@ export async function closeSession(req: Request, res: Response) {
 
 export const endSessions = (userId: string) => Sessions.deleteMany({ userId });
 
+/** The session and its user in one trip to the database, because this runs before every request. */
+async function findSession(token: string) {
+  const [session] = await Sessions.aggregate<Session & { user: User[] }>([
+    { $match: { _id: sha256(token), expiresAt: { $gt: new Date() } } },
+    {
+      $lookup: {
+        from: Users.collection.name, let: { id: { $toObjectId: '$userId' } }, as: 'user',
+        pipeline: [{ $match: { active: true, $expr: { $eq: ['$_id', '$$id'] } } }, { $project: { passwordHash: 0 } }],
+      },
+    },
+  ]);
+  return session;
+}
+
 export async function requireUser(req: Request, res: Response, next: NextFunction) {
   const token = readCookie(req);
-  const session = token ? await Sessions.findOne({ _id: sha256(token), expiresAt: { $gt: new Date() } }).lean() : null;
-  const user = session && (await Users.findOne({ _id: session.userId, active: true }).lean<User>());
-  if (!token || !user) throw new AppError(401, 'signed_out', 'Please sign in.');
+  const session = token ? await findSession(token) : undefined;
+  const user = session?.user[0];
+  if (!token || !session || !user) throw new AppError(401, 'signed_out', 'Please sign in.');
   if (session.expiresAt.getTime() - Date.now() < lifetime / 2) {
     await Sessions.updateOne({ _id: session._id }, { $set: { expiresAt: new Date(Date.now() + lifetime) } });
     res.cookie(COOKIE, token, { ...cookie, maxAge: lifetime });

@@ -15,16 +15,16 @@ import config
 cv2.setNumThreads(1)
 MEAN = np.float32([0.485, 0.456, 0.406])
 STD = np.float32([0.229, 0.224, 0.225])
-FIND_PIXELS = 1_250_000  # finding lines needs less detail than reading them, and this step uses the most memory
+FIND_PIXELS = 800_000  # finding lines needs less detail than reading them, and this step uses the most memory
 THRESHOLD, BOX_SCORE, UNCLIP = 0.3, 0.6, 1.5  # PaddleOCR's own defaults
 
 
-def _session(name: str) -> onnxruntime.InferenceSession:
+def _session(name: str, keep_memory: bool = False) -> onnxruntime.InferenceSession:
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = 1  # as fast as several for these small models, and lighter
     options.log_severity_level = 3
     # Give memory back after each card instead of keeping the largest amount ever needed.
-    options.enable_cpu_mem_arena = False
+    options.enable_cpu_mem_arena = keep_memory
     options.enable_mem_pattern = False
     return onnxruntime.InferenceSession(str(config.MODELS / f"{name}.onnx"), options, providers=["CPUExecutionProvider"])
 
@@ -82,7 +82,7 @@ class CardReader:
     def __init__(self):
         self._orientation = _session("PP-LCNet_x1_0_doc_ori")
         self._detector = _session("PP-OCRv6_small_det")
-        self._recogniser = _session("PP-OCRv6_small_rec")
+        self._recogniser = _session("PP-OCRv6_small_rec", keep_memory=True)  # runs once per line on small pieces, so this is quicker and costs little
         letters = Path(__file__).with_name("letters.txt").read_text(encoding="utf-8").split("\n")
         self._letters = ["", *letters, " "]  # the first class means "no letter here"
 

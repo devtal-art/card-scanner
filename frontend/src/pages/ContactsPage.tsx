@@ -33,9 +33,10 @@ export function ContactsPage() {
   }, [text]);
 
   const filters = query({ ...Object.fromEntries(FILTERS.map((f) => [f, value(f)])), from: day(params.get('from')), to: day(params.get('to'), 1) });
-  const list = useLoad(() => get<Page & { contacts: Contact[] }>(`/contacts?${filters}&page=${value('page') || 1}`), [filters, value('page')]);
-  const options = useLoad(() => Promise.all([get<{ id: string; name: string }[]>('/users/names'), get<{ categories: string[] }>('/settings')]), []);
-  const [people, settings] = options.data ?? [[], { categories: [] }];
+  const address = `/contacts?${filters}&page=${value('page') || 1}`;
+  const list = useLoad(() => get<Page & { contacts: Contact[] }>(address), [address], address);
+  const options = useLoad(() => Promise.all([get<{ id: string; name: string }[]>('/users/names'), get<string[]>('/categories')]), [], 'contact filters');
+  const [people, categories] = options.data ?? [[], []];
   const filtered = FILTERS.some((f) => f !== 'sort' && params.has(f));
   const clear = () => { setText({ search: '', company: '' }); setParams({}, { replace: true }); };
 
@@ -72,7 +73,7 @@ export function ContactsPage() {
           <div className="cc-filter-grid">
             {select('userId', 'Scanned by', [['', 'Anyone'], ...people.map((p): [string, string] => [p.id, p.name])])}
             <label className="cc-filter"><span>Company</span><input className="lh-input" value={text.company} onChange={(e) => setText({ ...text, company: e.target.value })} /></label>
-            {select('category', 'Category', [['', 'Any category'], ...settings.categories.map((c): [string, string] => [c, c]), ['none', 'No category']])}
+            {select('category', 'Category', [['', 'Any category'], ...categories.map((c): [string, string] => [c, c]), ['none', 'No category']])}
             {select('cardType', 'Card type', [['', 'Any type'], ['single', 'Single-sided'], ['double', 'Double-sided'], ['none', 'Added by hand']])}
             {select('status', 'Status', [['', 'Active'], ['archived', 'Archived'], ['all', 'All']])}
             <label className="cc-filter"><span>Added from</span><input type="date" className="lh-input" value={value('from')} max={value('to')} onChange={(e) => set('from', e.target.value)} /></label>

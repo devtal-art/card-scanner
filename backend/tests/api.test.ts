@@ -378,6 +378,22 @@ describe('scan history', () => {
 describe('deleting', () => {
   const folder = async (scanId: string) => (config.PHOTO_STORAGE === 'database' ? (await Photos.countDocuments({ _id: { $regex: scanId } })) > 0 : existsSync(path.join(config.STORAGE_DIR, 'scans', scanId)));
 
+  it('lists carry their own tiny pictures, and still show scans made before those existed', async () => {
+    const scanId = await scanned(member);
+    const picture = async () => (await member.get('/scans')).body.scans[0].thumbnail as string;
+    expect(await picture()).toMatch(/^data:image\/jpeg;base64,/);
+    await Scans.updateOne({ _id: scanId }, { $unset: { 'images.front.thumbnail': '' } });
+    expect(await picture()).toContain(`/images/scans/${scanId}/`);
+  });
+
+  it('shows a new name at once after someone is renamed', async () => {
+    const other = await user('member');
+    await scanned(other);
+    expect((await admin.get('/scans')).body.scans[0].by).toBe('Mo Member');
+    await admin.put(`/users/${other.id}`, { name: 'New Name' });
+    expect((await admin.get('/scans')).body.scans[0].by).toBe('New Name');
+  });
+
   it('removes a contact, its scans, photos and personal log entries, and nothing else', async () => {
     const gone = await saved(member, { fullName: 'Wrong Card', emails: ['wrong@example.com'] });
     const second = await scanned(member);
@@ -454,6 +470,7 @@ describe('settings and errors', () => {
   it('validates and saves settings', async () => {
     expect((await admin.put('/settings', { categories: ['A', 'A', 'B'] })).body.categories).toEqual(['A', 'B']);
     expect((await member.get('/settings')).body).toEqual({ categories: ['A', 'B'] });
+    expect((await member.get('/categories')).body).toEqual(['A', 'B']);
   });
   it('gives safe errors for bad input', async () => {
     expect((await member.post('/scans', { clientScanId: 'x', cardType: 'triple' })).status).toBe(422);

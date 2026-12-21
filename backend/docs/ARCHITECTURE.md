@@ -24,6 +24,8 @@ Browser (React PWA) ──> Backend (Express) ──> MongoDB          contacts,
 - **A repeated request never saves twice.** Each capture has an ID made on the device, and approval changes the scan's status in one step.
 - **Two confidences, never mixed.** OCR confidence comes from the text reader. Field match (strong, moderate, weak) says which rule chose the field. Neither is invented or combined into one score.
 - **PaddleOCR's models run directly with ONNX Runtime.** The `paddleocr` package needs over 1 GB of memory for the same result. `processors/card_reader.py` does the same steps in about 330 MB at most, which fits free hosting.
+- **Few trips to the database.** Online, each trip takes about 65 ms, so the session and user are read together, names are remembered for a minute, and lists carry tiny pictures instead of fetching whole photos.
+- **Lists are shown again at once.** The browser keeps the last answer in memory while it asks for a new one. Any change or signing out empties it. Things being edited are always loaded fresh.
 - **One card is read at a time.** This also keeps memory low. Others wait in the queue.
 - **Photos are reduced to 2400 pixels in the browser.** Text reading uses 1600.
 - **A misread logo may be spelled from the web address.** This only happens when the two nearly match, and the value is marked for checking.

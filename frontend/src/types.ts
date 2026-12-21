@@ -22,7 +22,7 @@ export interface ContactDetail extends Contact {
 }
 
 export interface Extracted { value: string; ocrConfidence: number; certainty: 'strong' | 'moderate' | 'weak'; basis: string; side?: Side; label?: string }
-export interface ScanImage { url: string; processedUrl: string; width: number; height: number; source: string; warnings: { code: string; message: string }[]; checked: boolean }
+export interface ScanImage { url: string; processedUrl: string; width: number; height: number; source: string; warnings: { code: string; message: string }[] }
 export interface Scan {
   id: string; clientScanId: string; cardType: CardType; status: ScanStatus; by: string; images: Record<Side, ScanImage | null>;
   extraction: { fields: Record<string, Extracted | Extracted[] | string | null>; conflicts: { field: FieldName; front: string; back: string }[] } | null;

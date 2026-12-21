@@ -133,9 +133,11 @@ export async function listContacts(q: ContactQuery) {
 }
 
 export async function getContact(id: string) {
-  const contact = await Contacts.findById(id).lean<Contact>();
+  const [contact, scans] = await Promise.all([
+    Contacts.findById(id).lean<Contact>(),
+    Scans.find({ contactId: id }, { ocr: 0, extraction: 0 }).sort({ createdAt: -1 }).lean<Scan[]>(),
+  ]);
   if (!contact) throw notFound('That contact');
-  const scans = await Scans.find({ contactId: id }, { ocr: 0, extraction: 0 }).sort({ createdAt: -1 }).lean<Scan[]>();
   const names = await userNames([contact.createdBy, contact.updatedBy, ...scans.map((s) => s.userId)]);
   const images = (i: { front?: string; back?: string }) => ({ front: signedUrl(i.front ?? ''), back: signedUrl(i.back ?? '') });
   return {

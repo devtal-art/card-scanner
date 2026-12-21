@@ -37,17 +37,6 @@ export async function extract(images: { front: Buffer; back?: Buffer }): Promise
   return (await post('/v1/extract', form, config.OCR_TIMEOUT_SECONDS)) as OcrResult;
 }
 
-/** Photo quality is advice only, so a missing OCR service gives null instead of an error. */
-export async function quality(image: Buffer): Promise<Quality | null> {
-  const form = new FormData();
-  form.set('image', blob(image), 'image');
-  try {
-    return (await post('/v1/quality', form, 10)) as Quality;
-  } catch {
-    return null;
-  }
-}
-
 export async function health(): Promise<{ ok: boolean; engine?: string }> {
   try {
     const response = await fetch(`${config.OCR_URL}/health`, { signal: AbortSignal.timeout(2500) });
