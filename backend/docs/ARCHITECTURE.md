@@ -15,7 +15,7 @@ Browser (React PWA) ──> Backend (Express) ──> MongoDB          contacts,
 | `backend/src/storage` | Card photos, in a folder or in MongoDB (`PHOTO_STORAGE`) |
 | `backend/src/db/models.ts` | All MongoDB schemas and indexes |
 | `backend/python-ocr` | Photo correction, text reading, field extraction |
-| `render.yaml`, `backend/Dockerfile` | Backend and OCR in one container on Render |
+| `backend/Dockerfile` | Backend and OCR in one container on Render |
 | `frontend/vercel.mjs` | Frontend on Vercel, which passes `/api` on to Render |
 
 ## Decisions worth knowing

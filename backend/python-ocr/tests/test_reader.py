@@ -9,7 +9,7 @@ from processors.card_reader import CardReader
 from processors.contact_extraction import extract, squash
 from processors.image_preprocessing import decode, prepare
 
-CARDS = Path(__file__).resolve().parents[3] / "test-data" / "cards"
+CARDS = Path(__file__).resolve().parents[2] / "test-data" / "cards"
 TRUTH = json.loads((CARDS / "ground_truth.json").read_text(encoding="utf-8"))
 if not (config.MODELS / "PP-OCRv6_small_rec.onnx").exists():
     pytest.skip("The models are not downloaded. Run: npm run setup", allow_module_level=True)

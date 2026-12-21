@@ -1,8 +1,9 @@
 import http from 'node:http';
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
+import { createFirstAdmin } from './auth/service.js';
 import { config } from './config.js';
-import { connect, upgradeData, Users } from './db/models.js';
+import { connect, upgradeData } from './db/models.js';
 import { logger } from './lib/logger.js';
 import { ocrQueue } from './services/queues.js';
 import { processScan, recoverInterrupted } from './services/scans.js';
@@ -14,9 +15,9 @@ try {
   logger.fatal(`MongoDB could not be reached: ${(error as Error).message}`);
   process.exit(1);
 }
-if (!(await Users.exists({ role: 'admin', active: true }))) {
-  logger.warn('There is no admin user yet. Run: npm run create-user -- --role admin --email you@example.com --name "Your Name"');
-}
+const firstAdmin = await createFirstAdmin();
+if (firstAdmin === 'missing') logger.warn('There is no admin user yet. Set ADMIN_EMAIL and ADMIN_PASSWORD, then start again.');
+if (firstAdmin === 'created') logger.info('The first admin was created from ADMIN_EMAIL and ADMIN_PASSWORD.');
 
 ocrQueue.start(processScan);
 const recover = () => recoverInterrupted().catch((err) => logger.error({ err }, 'Recovery failed'));

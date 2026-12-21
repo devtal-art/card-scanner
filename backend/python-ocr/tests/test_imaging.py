@@ -6,7 +6,7 @@ import pytest
 
 from processors import image_preprocessing as imaging
 
-CARDS = Path(__file__).resolve().parents[3] / "test-data" / "cards"
+CARDS = Path(__file__).resolve().parents[2] / "test-data" / "cards"
 
 
 def load(name):

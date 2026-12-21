@@ -59,3 +59,11 @@ export async function signIn(email: string, password: string): Promise<User> {
   if (!user || !ok) throw new AppError(401, 'bad_login', 'The email or password is not right.');
   return user;
 }
+
+/** Lets a new installation be opened without running a command. Does nothing once there is an admin, so it can never reset a password. */
+export async function createFirstAdmin(email = config.ADMIN_EMAIL, password = config.ADMIN_PASSWORD): Promise<'exists' | 'created' | 'missing'> {
+  if (await Users.exists({ role: 'admin', active: true })) return 'exists';
+  if (!email.includes('@') || !password || (await Users.exists({ email }))) return 'missing';
+  await Users.create({ email, name: 'Admin', role: 'admin', passwordHash: await hashPassword(password) });
+  return 'created';
+}

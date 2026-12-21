@@ -53,7 +53,8 @@ export function createApp() {
   app.use('/api/v1/cardcapture', api);
   app.use('/api', () => { throw new AppError(404, 'not_found', 'There is nothing at this address.'); });
 
-  const web = path.join(ROOT, 'frontend', 'dist');
+  // On your own computer this also serves the built frontend. Online, Vercel does that.
+  const web = path.join(ROOT, '../frontend/dist');
   if (existsSync(web)) {
     app.use(express.static(web, {
       index: false,

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+# Real settings and passwords: never on GitHub
+.env
+.env.*
+!.env.example
+# Real card photos
+/storage/
+python-ocr/.venv/
+python-ocr/.models/
+__pycache__/
+.pytest_cache/
+*.log
+*.pem
+*.key

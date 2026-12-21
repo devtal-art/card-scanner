@@ -3,7 +3,7 @@
 /**
  * npm run test:e2e: drives the built app in Chrome, with the real OCR service, a real MongoDB test database,
  * and a simulated camera. Synthetic cards only.
- * Needs: npm run build. Screenshots go to storage/e2e.
+ * Needs: npm run build here and in the frontend folder. Screenshots go to storage/e2e.
  */
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
 
-const root = path.resolve(import.meta.dirname, '../../..');
+const root = path.resolve(import.meta.dirname, '../..');
 const shots = path.join(root, 'storage/e2e');
 const cards = path.join(root, 'test-data/cards');
 mkdirSync(shots, { recursive: true });

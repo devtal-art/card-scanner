@@ -1,0 +1,13 @@
+# Not needed in the container
+node_modules
+dist
+.env*
+storage
+docs
+test-data
+tests
+python-ocr/tests
+python-ocr/.venv
+python-ocr/.models
+**/__pycache__
+**/.pytest_cache

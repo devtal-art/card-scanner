@@ -3,7 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+/** The backend folder. */
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const envFile = path.join(ROOT, '.env');
 if (process.env.NODE_ENV !== 'test' && existsSync(envFile)) process.loadEnvFile(envFile);
 
@@ -15,6 +16,8 @@ const schema = z.object({
   PORT: z.coerce.number().int().default(4000),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/cardcapture'),
   APP_SECRET: z.string().min(32, 'APP_SECRET must be at least 32 characters. Run "npm run setup" to create one.'),
+  ADMIN_EMAIL: z.string().trim().toLowerCase().default(''),
+  ADMIN_PASSWORD: z.string().refine((v) => !v || v.length >= 10, 'ADMIN_PASSWORD must be at least 10 characters').default(''),
   SESSION_HOURS: z.coerce.number().positive().default(12),
   COOKIE_SECURE: flag,
   TRUST_PROXY: z.coerce.number().int().default(0),

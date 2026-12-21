@@ -38,11 +38,13 @@ if (!existsSync(python)) {
 need(run(python, ['-m', 'pip', 'install', '-q', '--disable-pip-version-check', '-r', 'requirements.txt'], ocrDir), 'The Python packages could not be installed.');
 need(run(python, ['download_models.py'], ocrDir), 'The text models could not be downloaded.');
 
-console.log('4/4 Frontend build');
-need(run('npm', ['run', 'build']), 'The build failed.');
+console.log('4/4 Build');
+need(run('npm', ['run', 'build']), 'The backend build failed.');
+const web = path.join(root, '../frontend');
+if (existsSync(web)) need(run('npm', ['install', '--no-fund', '--no-audit'], web) && run('npm', ['run', 'build'], web), 'The frontend build failed.');
 
 console.log(`
 Setup finished. Next:
-  1. Make sure MongoDB is running (MONGODB_URI in .env).
-  2. Create the first admin:  npm run create-user -- --role admin --email you@example.com --name "Your Name"
-  3. Start everything:        npm run dev      then open http://localhost:5173`);
+  1. Make sure MongoDB is running (MONGODB_URI in backend/.env).
+  2. Set ADMIN_EMAIL and ADMIN_PASSWORD in backend/.env for the first login.
+  3. Start everything:        npm start        then open http://localhost:4000`);

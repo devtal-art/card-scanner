@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createFirstAdmin } from '../src/auth/service.js';
 import { config } from '../src/config.js';
 import { Activities, Contacts, DuplicateReviews, OcrJobs, Photos, Scans, upgradeData, Users } from '../src/db/models.js';
 import { phoneKey } from '../src/lib/normalise.js';
@@ -86,6 +87,23 @@ describe('sign-in and permissions', () => {
 
   it('never returns password hashes', async () => {
     expect(JSON.stringify((await admin.get('/users')).body)).not.toMatch(/hash/i);
+  });
+});
+
+describe('the first admin', () => {
+  it('is created once, and never replaces or resets an account', async () => {
+    expect(await createFirstAdmin('new@example.com', 'a long password')).toBe('exists');
+    await Users.updateMany({ role: 'admin' }, { $set: { active: false } });
+    try {
+      expect(await createFirstAdmin('', '')).toBe('missing');
+      expect(await createFirstAdmin(member.email, 'a long password')).toBe('missing');
+      expect(await createFirstAdmin('new@example.com', 'a long password')).toBe('created');
+      expect((await new Client().post('/auth/login', { email: 'new@example.com', password: 'a long password' })).body.role).toBe('admin');
+      expect(await createFirstAdmin('new@example.com', 'another password')).toBe('exists');
+    } finally {
+      await Users.deleteOne({ email: 'new@example.com' });
+      await Users.updateMany({ role: 'admin' }, { $set: { active: true } });
+    }
   });
 });
 

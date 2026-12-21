@@ -1,11 +1,11 @@
-"""Service configuration. Everything comes from environment variables or the project's root .env."""
+"""Service configuration. Everything comes from environment variables or backend/.env."""
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 HERE = Path(__file__).resolve().parent
-load_dotenv(HERE.parent.parent / ".env")
+load_dotenv(HERE.parent / ".env")
 
 
 def _get(name: str, default: str) -> str:
