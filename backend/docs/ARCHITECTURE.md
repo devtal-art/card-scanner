@@ -16,7 +16,7 @@ Browser (React PWA) ──> Backend (Express) ──> MongoDB          contacts,
 | `backend/src/db/models.ts` | All MongoDB schemas and indexes |
 | `backend/python-ocr` | Photo correction, text reading, field extraction |
 | `backend/Dockerfile` | Backend and OCR in one container on Render |
-| `frontend/vercel.mjs` | Frontend on Vercel, which passes `/api` on to Render |
+| `frontend/vercel.json` | Frontend on Vercel, which passes `/api` on to Render |
 
 ## Decisions worth knowing
 

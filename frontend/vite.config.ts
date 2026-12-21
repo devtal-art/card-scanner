@@ -19,6 +19,10 @@ function serviceWorker(): Plugin {
   };
 }
 
+if (process.env.VERCEL && readFileSync(path.resolve(import.meta.dirname, 'vercel.json'), 'utf8').includes('backend-address-not-set')) {
+  throw new Error('Put the address Render gave you in frontend/vercel.json, in place of https://backend-address-not-set.invalid');
+}
+
 export default defineConfig({
   plugins: [react(), serviceWorker()],
   server: { port: 5173, strictPort: true, proxy: { '/api': { target: process.env.API_URL ?? 'http://127.0.0.1:4000' } } },

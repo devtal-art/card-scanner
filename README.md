@@ -45,7 +45,7 @@ When it is live, open its address followed by `/api/v1/cardcapture/health`. It s
 
 ### 3. Frontend: Vercel
 
-1. Open `frontend/.env` and put the Render address after `BACKEND_URL=`. Save it and push it to GitHub. It is only an address, so it is safe there.
+1. Open `frontend/vercel.json` and replace `https://backend-address-not-set.invalid` with the Render address. Keep `/api/:path*` after it. Save it and push it to GitHub.
 2. In Vercel choose Add New, Project, then this repository. Set **Root Directory** to `frontend` and deploy.
 3. Open the Vercel address and sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Change the password in Settings, then delete `ADMIN_PASSWORD` in Render.
 
