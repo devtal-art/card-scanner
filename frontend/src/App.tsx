@@ -66,11 +66,19 @@ function Shell() {
   const { pathname } = useLocation();
   const waiting = useCaptures(user.id).length;
   useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [pathname]);
+  // Phones open on the camera. The dashboard is one tap away, and on computers it comes first.
+  const navigate = useNavigate();
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    if (pathname === '/' && window.matchMedia('(max-width: 767.98px)').matches) navigate('/scan', { replace: true });
+  }, [pathname, navigate]);
   const active = [...NAV].reverse().find((n) => (n.to === '/' ? pathname === '/' : pathname.startsWith(n.to))) ?? (pathname.startsWith('/scans') ? NAV[3] : undefined);
   const here = pathname.startsWith('/scans') ? NAV[3] : active;
 
   return (
-    <div className="lh-layout">
+    <div className={`lh-layout ${pathname === '/scan' ? 'is-scanning' : ''}`}>
       <div className={`lh-sidebar-backdrop ${open ? 'active' : ''}`} onClick={() => setOpen(false)} />
       <aside className={`lh-sidebar ${open ? 'open' : ''}`} id="sidebar">
         <div className="lh-sidebar-brand">

@@ -20,10 +20,16 @@ from processors import lexicon as lx
 SCALARS = ["fullName", "company", "designation", "department", "website", "address", "city", "state", "country", "linkedin"]
 LISTS = ["phones", "emails", "otherLinks"]
 RANK = {"weak": 0, "moderate": 1, "strong": 2}
+PHONE_COUNTRIES = {"+91": "India", "+44": "United Kingdom"}
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 URL_RE = re.compile(r"(?<![@\w.-])(?:https?://)?(?:www\.)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s,|;]*)?", re.I)
 HANDLE_RE = re.compile(r"(?<![\w.])@[A-Za-z][\w.]{2,}")
+COMMON_ENDINGS = {"com", "net", "org", "in", "co", "uk", "io", "ai", "me", "us", "eu", "de", "fr", "ca", "au", "ae", "sg"}
+# Two-letter endings that are also English words or abbreviations: "reqd.on" is not a web address.
+WORD_ENDINGS = {"on", "at", "is", "it", "be", "do", "go", "so", "no", "to", "of", "or", "an", "as", "by", "he", "if", "up",
+                "we", "my", "am", "hr", "pm", "mr", "dr", "st", "rd", "nd", "th"}
+PAGE_RE = re.compile(r"/[A-Za-z][\w.-]{2,}/?")
 REGISTRATION_RE = re.compile(
     r"\b(vat|company (?:no|number|reg)|reg(?:istration|istered)?\.? (?:no|number|in)|iban|swift|bic|eori|tax id)\b", re.I)
 HONORIFIC_RE = re.compile(r"^(mr|mrs|ms|miss|mx|dr|prof|sir|eng|ing)\.?\s+", re.I)
@@ -31,11 +37,11 @@ CREDENTIAL_RE = re.compile(r"[,\s]+(phd|ph\.d\.?|mba|msc|bsc|md|cpa|acca|fca|aca
 SEPARATOR_RE = re.compile(r"\s*[|•·●■▪]\s*|\s{3,}")
 ZERO_RE = re.compile(r"(?<=\d)[oO](?=[\d ]*\d)(?![\w.]*@)|(?<=[-\s+(])[oO](?=\d{2,}\b(?![@.]))")
 PHONE_LABELS = [
-    ("fax", re.compile(r"\b(fax|f)\b\s*[:.)]?\s*$", re.I)),
+    ("fax", re.compile(r"\b(fax|telefax|f)\b\s*[:.)]?\s*$", re.I)),
     ("mobile", re.compile(r"\b(mobile|mob|cell|cellular|m|c)\b\s*[:.)]?\s*$", re.I)),
     ("whatsapp", re.compile(r"\bwhats\s?app\b\s*[:.)]?\s*$", re.I)),
     ("direct", re.compile(r"\b(direct(?: dial| line)?|ddi|d)\b\s*[:.)]?\s*$", re.I)),
-    ("office", re.compile(r"\b(telephone|tel|phone|office|switchboard|t|p|o)\b\s*[:.)]?\s*$", re.I)),
+    ("office", re.compile(r"\b(telephones?|tel|phones?|ph|office|switchboard|t|p|o)\b\s*[:.)]?\s*$", re.I)),
 ]
 
 
@@ -48,6 +54,7 @@ class Line:
     x1: float
     y1: float
     used: bool = False
+    note: bool = False  # a labelled row kept as it is, for Additional information
 
     @property
     def height(self):
@@ -119,6 +126,8 @@ def _words(text: str) -> list[str]:
 
 def extract_links(lines, out):
     for line in lines:
+        if line.used:
+            continue
         rest = re.sub(r"\s*@\s*", "@", line.text) if re.search(r"\S\s?@\s?\S+\.\w", line.text) else line.text
         for m in list(EMAIL_RE.finditer(rest)):
             value = m.group().strip(".'-").lower()
@@ -132,9 +141,11 @@ def extract_links(lines, out):
         for m in list(URL_RE.finditer(rest)):
             url = m.group().rstrip(".,/")
             host = _host(url)
-            labelled = bool(re.match(r"https?://|www\.", url, re.I)) or "/" in url
-            if not labelled and (len(host.split(".")[0]) < 3 or url != url.lower()):
-                continue  # "B.Sc", "S.r.l" and similar
+            ending = host.rsplit(".", 1)[-1]
+            labelled = bool(re.match(r"https?://|www\.", url, re.I)) or ("/" in url and url.split("/")[0] == url.split("/")[0].lower()
+                                                                          and (ending in COMMON_ENDINGS or len(ending) > 2))
+            if not labelled and (len(host.split(".")[0]) < 3 or url != url.lower() or ending in WORD_ENDINGS):
+                continue  # "B.Sc", "S.r.l", "reqd.on", "Sign.HR/Admin" and similar
             if host.endswith("linkedin.com"):
                 if not out["linkedin"]:
                     out["linkedin"] = result(url, line, "strong", "LinkedIn address")
@@ -148,6 +159,9 @@ def extract_links(lines, out):
             rest = rest.replace(m.group(), " ")
         for m in HANDLE_RE.finditer(rest):
             out["otherLinks"].append(result(m.group(), line, "moderate", "Social media handle"))
+            line.used = True
+        if PAGE_RE.fullmatch(line.text.strip()):  # "/CompanyName" beside a social media icon
+            out["otherLinks"].append(result(line.text.strip(), line, "moderate", "Social media page"))
             line.used = True
 
 
@@ -207,11 +221,11 @@ def extract_phones(lines, out, usual):
     card = find_region(lines, out, usual)
     # The card's own country goes first. The usual ones still count when it is one of them: a card can list two offices.
     regions = [card] if card and card not in usual else sorted(usual, key=lambda r: r != card)
-    seen = set()
+    seen, area = set(), None
     for line in lines:
-        if REGISTRATION_RE.search(line.text) or "@" in line.text:
+        if line.used or REGISTRATION_RE.search(line.text) or "@" in line.text:
             continue
-        text = line.text.replace("(0)", " ")
+        text = re.sub(r"(?<=\d)\s*/\s*(?=\d)", ", ", line.text.replace("(0)", " "))  # "555189/555099" are two numbers
         for item in find_numbers(text, regions):
             match, unsure = item["match"], item["unsure"] and not card
             number = match.number
@@ -223,14 +237,47 @@ def extract_phones(lines, out, usual):
             seen.add(e164)
             label = next((name for name, rx in PHONE_LABELS if rx.search(text[:match.start])), "")
             valid = phonenumbers.is_valid_number(number)
-            if not label and valid and phonenumbers.number_type(number) == phonenumbers.PhoneNumberType.MOBILE:
-                label = "mobile"
+            if not label and valid and (phonenumbers.number_type(number) == phonenumbers.PhoneNumberType.MOBILE or (
+                    number.country_code == 91 and re.fullmatch(r"[6-9]\d{9}", str(number.national_number)))):
+                label = "mobile"  # every ten-digit Indian number starting 6-9 is a mobile
             sure = valid or label or match.raw_string.strip().startswith("+")
             basis = "Fits more than one country, so check the country code" if unsure else "Valid phone number" if valid else "Looks like a phone number"
-            item = result(phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.INTERNATIONAL), line,
-                          "weak" if unsure else "strong" if sure else "moderate", basis)
+            item = result(_display(number), line, "weak" if unsure else "strong" if sure else "moderate", basis)
             out["phones"].append({**item, "label": label, "e164": e164})
             line.used = True
+            if number.country_code == 91 and (std := re.match(r"\s*\(?0(\d{2,4})\)?[\s-]", match.raw_string)):
+                area = std[1]
+        if area and (line.used or any(rx.search(re.split(r"\d", text, maxsplit=1)[0]) for _, rx in PHONE_LABELS)):
+            _local_numbers(line, text, area, out, seen)
+
+
+def _local_numbers(line, text, area, out, seen):
+    """Old Indian cards print one area code and then bare local numbers: "0261-555101, 555199" or "(D) 555107"."""
+    for m in re.finditer(r"(?<![\d+-])(\d{6,8})(?![\d-])", text):
+        if re.search(r"\bto\s*$", text[:m.start()], re.I):
+            continue  # "555101 to 555110" is a range of lines, not another number
+        try:
+            number = phonenumbers.parse(f"0{area}{m[1]}", "IN")
+        except phonenumbers.NumberParseException:
+            continue
+        e164 = phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164)
+        if e164 in seen or len(area) + len(m[1]) not in (9, 10):
+            continue
+        seen.add(e164)
+        label = next((name for name, rx in PHONE_LABELS if rx.search(text[:m.start()].rstrip(" ,/"))), "") \
+            or next((name for name, rx in PHONE_LABELS if rx.search(re.split(r"\d", text, maxsplit=1)[0])), "")
+        item = result(_display(number, area), line, "moderate", f"Local number: area code 0{area} taken from the number before it")
+        out["phones"].append({**item, "label": label, "e164": e164})
+        line.used = True
+
+
+def _display(number, area=None):
+    """International format. Old Indian numbers are one digit short of today's plan, so space them by hand."""
+    if phonenumbers.is_valid_number(number) or number.country_code != 91:
+        return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.INTERNATIONAL)
+    digits = str(number.national_number)
+    area = area or next((a for a in (digits[:2], digits[:3], digits[:4]) if a in ("11", "22", "33", "44", "40", "79", "80", "20")), digits[:3])
+    return f"+91 {area} {digits[len(area):]}"
 
 
 # ---------------------------------------------------------------- address
@@ -252,10 +299,14 @@ def _address_strength(text: str) -> int:
         score += 2
     if re.search(r"\d", text) and "," in text:
         score += 1
+    if lx.INDIAN_PLACE_RE.search(text):
+        score += 1
     return score
 
 
 def extract_address(lines, out):
+    if out["address"]:
+        return
     free = [l for l in lines if not l.used and not REGISTRATION_RE.search(l.text)]
     anchors = [l for l in free if _address_strength(l.text) >= 2]
     if not anchors:
@@ -281,6 +332,11 @@ def extract_address(lines, out):
     region, _ = _postcode(full)
     exact = region and region != "PLAIN"
     out["address"] = result(full, block, "strong" if exact else "moderate", "Postcode found" if exact else "Street or country wording")
+    _address_parts(full, block, out)
+
+
+def _address_parts(full, block, out):
+    """City, state and country from an address."""
 
     segments = [s.strip(" .") for s in full.split(",") if s.strip(" .")]
     country = None
@@ -293,8 +349,21 @@ def extract_address(lines, out):
             if len(name) > 3 and segments[-1].lower().endswith(" " + name):
                 country, segments[-1] = lx.COUNTRIES[name][0], segments[-1][:-len(name)].strip()
                 break
+    named = next((s for s in lx.INDIAN_STATES if re.search(rf"\b{s}\b", full, re.I)), None)
+    if named:
+        out["state"] = result(named, block, "strong", "State named on the card")
     if country:
         out["country"] = result(country, block, "strong", "Country named on the card")
+    elif named:
+        out["country"] = result("India", block, "strong", "Indian state named on the card")
+    if country or named:
+        pass
+    elif pin := lx.INDIAN_PIN_RE.search(full):
+        out["country"] = result("India", block, "moderate", "Indian PIN code")
+        if state := lx.pin_state(re.sub(r"\D", "", pin.group())):
+            out["state"] = result(state, block, "moderate", "From the PIN code")
+    elif _postcode(full)[0] == "GB":
+        out["country"] = result("United Kingdom", block, "moderate", "UK postcode")
 
     city = None
     for i, segment in enumerate(segments):
@@ -303,8 +372,15 @@ def extract_address(lines, out):
             continue
         if region == "US":
             out["state"] = result(m.group()[:2], block, "strong", "State and ZIP code")
-        city = (segment[:m.start()] + " " + segment[m.end():]).strip(" ,-") or (segments[i - 1] if i else None)
+        city = (segment[:m.start()] + " " + segment[m.end():]).strip(" ,-.:") or (segments[i - 1] if i else None)
+        states = {s.lower() for s in lx.INDIAN_STATES}
+        at = i
+        while city and city.lower() in states and at:  # "JODHPUR, RAJASTHAN - 342003": the state sits before the PIN code
+            at -= 1
+            city = segments[at] if segments[at] != city else (segments[at - 1] if at else None)
         break
+    if city:  # "Dist. Surat (Gujarat)" is the city Surat
+        city = re.sub(r"^(dist|district|city|town)\b\.?\s*|\s*\(.*?\)", "", city, flags=re.I).strip(" ,-.")
     if not city and out["country"] and len(segments) > 1:
         city = segments[-1]
     if city and not re.search(r"\d", city) and len(city) < 40 and not (" " in city and lx.STREET_RE.search(city)):
@@ -388,6 +464,11 @@ def _join_split_name(free, title_line, emails, domains):
 
 def _company_lines(company, free, domains) -> list[Line]:
     """Company names are often stacked: RIVERSIDE above MEMORIAL HOSPITAL."""
+    if {w.lower().strip(".") for w in _words(company.text)} <= lx.COMPANY_WORDS | lx.GENERIC_COMPANY_WORDS:
+        above = [o for o in free if not o.used and o is not company and _stacked(o, company) and 1 <= len(_words(o.text)) <= 3
+                 and o.text[:1].isupper() and not re.search(r"[\d@/:]", o.text) and not _title_score(o.text)]
+        if above:
+            return [above[0], company]
     if _domain_match(company.text, domains) > 0.85 or not (company.text.isupper() and {w.lower() for w in _words(company.text)} & lx.COMPANY_WORDS):
         return [company]
     for other in free:
@@ -414,6 +495,23 @@ def _spell_from_domain(text, score, domains):
     return None
 
 
+def _title_under_name(free, domains):
+    """A short line right under a name that opens with a seniority word or is an abbreviation, such as "Sr. ARDM" or "AVP"."""
+    for line in free:
+        words = _words(line.text)
+        if (line.used or not 1 <= len(words) <= 4 or len(line.text) > 30 or re.search(r"[\d@/:]", line.text)
+                or _is_company_form(line.text) or {w.lower().strip(".") for w in words} & lx.COMPANY_WORDS):
+            continue
+        first = words[0].lower().strip(".")
+        abbreviation = all(re.fullmatch(r"[A-Z]{2,5}\.?", w) for w in words[1:] or words)
+        if not (first in lx.SENIORITY_WORDS and len(words) > 1) and not (abbreviation and len(words) <= 2):
+            continue
+        if any(not other.used and other is not line and _stacked(other, line) and _looks_like_name(other.text)
+               and other.height >= 0.9 * line.height and _domain_match(other.text, domains) < 0.8 for other in free):
+            return line
+    return None
+
+
 def extract_people(lines, out):
     free = [l for l in lines if not l.used and re.search(r"[^\W\d_]{2}", l.text) and not REGISTRATION_RE.search(l.text)]
     if not free:
@@ -432,12 +530,16 @@ def extract_people(lines, out):
             line.text = spaced
 
     # Department first: "Department of X" would otherwise look like a title or a company.
-    for line in free:
+    for line in free if not out["department"] else []:
         known = line.text.lower().strip(" .") in lx.DEPARTMENT_NAMES
         if known or (lx.DEPARTMENT_RE.search(line.text) and not _title_score(line.text)):
-            out["department"] = result(line.text, line, "moderate" if known else "strong",
+            block = [line]
+            if line.text.lower().strip(" .") in lx.DEPARTMENT_KEYWORDS:  # "Coastal Refining" over "Division"
+                block = [o for o in free if not o.used and o is not line and _stacked(o, line) and not _title_score(o.text)][:1] + block
+            out["department"] = result(" ".join(l.text for l in block), block, "moderate" if known else "strong",
                                        "Known department name" if known else "Department wording")
-            line.used = True
+            for used in block:
+                used.used = True
             break
 
     # "Jane Smith, Sales Director" on one line.
@@ -455,6 +557,12 @@ def extract_people(lines, out):
         if options:
             title_line = max(options, key=lambda l: _title_score(l.text))  # first one wins a tie
             out["designation"] = result(title_line.text, title_line, "strong", "Job title wording")
+            title_line.used = True
+
+    if not out["designation"]:
+        title_line = _title_under_name(free, domains)
+        if title_line:
+            out["designation"] = result(title_line.text, title_line, "moderate", "Short title printed under the name")
             title_line.used = True
 
     if not out["fullName"]:
@@ -504,7 +612,7 @@ def extract_people(lines, out):
         score, line, why = name
         out["fullName"] = result(line.text, line, "strong" if score >= 4 else "moderate" if score >= 3 else "weak", why)
         line.used = True
-    if company and company[0] >= 1.0:
+    if company and company[0] >= 1.0 and not out["company"]:
         score, line, why = company
         block = _company_lines(line, free, domains)
         text, certainty = " ".join(l.text for l in block), "strong" if score >= 3 else "moderate" if score >= 1.6 else "weak"
@@ -518,16 +626,94 @@ def extract_people(lines, out):
             line.used = True
 
 
+FORM_LABELS = [  # "Label : value" rows, as on requisition forms and some cards
+    ("fullName", re.compile(r"^(full |contact |person'?s? )?name\b", re.I)),
+    ("designation", re.compile(r"^(designation|job title|title|position)\b", re.I)),
+    ("department", re.compile(r"^(department|dept)\b", re.I)),
+    ("company", re.compile(r"^(company|organi[sz]ation|firm)\b(?! (no|number|code|reg))", re.I)),
+    ("address", re.compile(r"^((office|postal|business|registered|work) )?address\b", re.I)),
+    ("phones", re.compile(r"^(tel|telephone|phone|ph|mobile|mob|cell|fax|whats ?app)\b", re.I)),
+    ("emails", re.compile(r"^e-?mail\b", re.I)),
+    ("website", re.compile(r"^(website|web|url)\b", re.I)),
+    ("linkedin", re.compile(r"^linkedin\b", re.I)),
+]
+
+
+def _row_values(label, lines):
+    """Lines printed to the right of a label, on the same row. Stray colons and dots are left out."""
+    centre = (label.y0 + label.y1) / 2
+    return [l for l in lines if l is not label and l.x0 > label.x1 and abs((l.y0 + l.y1) / 2 - centre) < 0.6 * max(l.height, label.height)
+            and len(squash(l.text)) > 1]
+
+
+def extract_form(lines, out):
+    """When at least three rows are "Label : value", each value goes where its label says, whatever it looks like."""
+    labelled = []
+    for line in lines:
+        name = next((f for f, rx in FORM_LABELS if rx.match(line.text.strip())), None)
+        if name and len(line.text) <= 45 and (values := _row_values(line, lines)):
+            labelled.append((name, line, values))
+    if len(labelled) < 3:
+        return
+    column = sorted(l.x0 for _, l, _ in labelled)[len(labelled) // 2]
+    heights = sorted(l.height for _, l, _ in labelled)
+    height = heights[len(heights) // 2]
+    labels = [l for _, l, _ in labelled]
+    # Other rows in the label column hold codes, dates and the like: keep them together, out of the phone numbers.
+    for line in lines:
+        if line in labels or abs(line.x0 - column) > 3 * height or len(line.text) > 45:
+            continue
+        values = _row_values(line, lines)
+        if values and any(re.search(r"\d", v.text) for v in values) and not any(v in labels for v in values):
+            line.text = f"{line.text.rstrip(' :-')}: {' '.join(v.text.strip(' :-') for v in values)}"
+            line.used = line.note = True
+            for v in values:
+                v.used = True
+    for line in lines:  # a label with nothing written next to it ("Tel. No. -")
+        if not line.used and len(line.text) <= 45 and abs(line.x0 - column) <= 3 * height \
+                and any(rx.match(line.text.strip()) for _, rx in FORM_LABELS) and not _row_values(line, lines):
+            line.used = True
+    tops = sorted(l.y0 for l in labels)
+    for name, label, values in labelled:
+        label.used = True
+        if name in ("phones", "emails", "website", "linkedin"):
+            continue  # their patterns find them, now that the label lines are out of the way
+        if name == "address":  # the value can run on below, up to the next label
+            below = next((t for t in tops if t > label.y1), math.inf)
+            for line in sorted(lines, key=lambda l: l.y0):
+                if line not in values and not line.used and line.x0 > label.x1 - height and line.y0 > values[-1].y0 and line.y0 < below \
+                        and line.y0 - max(v.y1 for v in values) < 1.5 * height:
+                    values.append(line)
+        text = " ".join(v.text.strip(" :-") for v in values)
+        if name == "address":  # lines joined with commas, but "- 342003" on its own line stays with the line before
+            text = values[0].text.strip(" :,")
+            for v in values[1:]:
+                text += (" " if re.match(r"\s*[-–]", v.text) else ", ") + v.text.strip(" ,").lstrip(":")
+            text = re.sub(r"\b[1lI][*°]\s*(?=floor\b)", "1st ", text, flags=re.I)  # a superscript "st" read as "*"
+        if not out[name] and squash(text):
+            out[name] = result(text, values, "strong", "Labelled on the card")
+            for v in values:
+                v.used = True
+            if name == "address":
+                _address_parts(text, values, out)
+
+
 def extract(raw_lines: list[dict], default_region: str = config.DEFAULT_PHONE_REGION) -> dict:
     """Contact fields for one side of a card."""
     lines = build_lines(raw_lines)
     out = {f: None for f in SCALARS} | {f: [] for f in LISTS}
+    extract_form(lines, out)
     extract_links(lines, out)
     extract_phones(lines, out, default_region.split(","))
     extract_address(lines, out)
     extract_people(lines, out)
-    out["additionalInfo"] = "\n".join(l.text for l in lines if not l.used and len(squash(l.text)) > 1
-                                      and not re.fullmatch(r"[\d\s.,%]{1,7}", l.text))  # stray figures such as "7.5%"
+    if not out["country"] and len(codes := {p["e164"][:3] for p in out["phones"]}) == 1 and (code := codes.pop()) in PHONE_COUNTRIES:
+        out["country"] = {"value": PHONE_COUNTRIES[code], "ocrConfidence": min(p["ocrConfidence"] for p in out["phones"]),
+                          "certainty": "weak", "basis": "From the phone number's country code"}
+    company = {squash(w) for w in _words(out["company"]["value"])} if out["company"] else set()
+    out["additionalInfo"] = "\n".join(l.text for l in lines if (l.note or not l.used) and len(squash(l.text)) > 1
+                                      and not re.fullmatch(r"[\d\s.,%]{1,7}", l.text)  # stray figures such as "7.5%"
+                                      and not (company and {squash(w) for w in _words(l.text)} <= company))  # the logo again
     return out
 
 

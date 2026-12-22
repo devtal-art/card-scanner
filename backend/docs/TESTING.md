@@ -1,12 +1,12 @@
 # Testing report
 
-21 December 2026, on Windows 11 with Node 24, MongoDB 8.3 and Chrome, without a graphics card. All cards are synthetic.
+22 December 2026, on Windows 11 with Node 24, MongoDB 8.3 and Chrome, without a graphics card. All cards are synthetic.
 
 | Suite | Result |
 | --- | --- |
-| OCR service: rules, image checks and reading the test cards | 52 passed |
-| Backend API with a real MongoDB, once with photos in a folder and once in the database | 114 passed (57 each) |
-| Browser: built app, real OCR, simulated camera | 23 passed |
+| OCR service: rules, image checks and reading the test cards | 75 passed |
+| Backend API with a real MongoDB, once with photos in a folder and once in the database | 120 passed (60 each) |
+| Browser: built app, real OCR, simulated camera | 25 passed |
 
 ## The requested tests
 
@@ -14,8 +14,8 @@
 
 | # | Test | Result | Where |
 | --- | --- | --- | --- |
-| 1 | Single-sided capture | Pass | Browser |
-| 2 | Double-sided capture | Pass | Browser, simulated camera |
+| 1 | Front-only capture | Pass | Browser |
+| 2 | Front and optional back, front read while the back is taken | Pass | Browser, simulated camera |
 | 3 | Independent front and back retake | Pass | Browser |
 | 4 | Image upload | Pass | Browser, API |
 | 5 | OCR extraction | Pass | Browser, and every test card |
@@ -47,6 +47,20 @@ The extraction rules were tuned on these same cards, so **expect lower accuracy 
 ## Memory in the hosted setup
 
 Reading 6 double-sided cards sent at once: OCR service 332 MB at most, backend 157 MB at most, about 300 MB together when idle. Render's free plan allows 512 MB. It was measured on Windows, so Linux may differ a little.
+
+## Testing the camera from another device on the same Wi-Fi
+
+Browsers open the camera only on https pages or on localhost. To test from a phone or another computer, make a certificate once,
+set `HTTPS_PORT=4443` in `.env`, and start with `HOST=0.0.0.0 npm start`. Replace 192.168.1.20 with this computer's own address on the Wi-Fi:
+
+```
+mkdir -p storage/local-https
+openssl req -x509 -newkey rsa:2048 -nodes -days 825 -keyout storage/local-https/key.pem -out storage/local-https/cert.pem \
+  -subj "/CN=CardCapture local test" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:192.168.1.20"
+```
+
+Then open https://192.168.1.20:4443. The browser warns once that the certificate is not trusted: choose to continue.
+The certificate stays in `storage/`, which Git ignores. The hosted app needs none of this.
 
 ## Not tested
 

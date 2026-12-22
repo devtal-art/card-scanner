@@ -7,7 +7,7 @@ import time
 from contextlib import asynccontextmanager
 
 import config
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from processors import contact_extraction, image_preprocessing as imaging
 from processors.card_reader import CardReader
 
@@ -56,14 +56,18 @@ def process_side(upload: UploadFile, region: str) -> tuple[dict, dict]:
     return side, contact_extraction.extract(lines, region)
 
 
-@app.post("/v1/extract", dependencies=[Depends(authorise)])
-def extract(front: UploadFile = File(...), back: UploadFile | None = File(default=None),
-            region: str = Form(default=config.DEFAULT_PHONE_REGION, pattern=r"^[A-Z]{2}(,[A-Z]{2})*$")):
+@app.post("/v1/read", dependencies=[Depends(authorise)])
+def read(image: UploadFile = File(...), region: str = Form(default=config.DEFAULT_PHONE_REGION, pattern=r"^[A-Z]{2}(,[A-Z]{2})*$")):
+    """One side of a card. The backend reads each side as soon as its photo arrives, then merges them."""
     with one_at_a_time:
         started = time.perf_counter()
-        front_side, front_fields = process_side(front, region)
-        back_side, back_fields = process_side(back, region) if back else (None, None)
-        merged = contact_extraction.merge(front_fields, back_fields)
+        side, fields = process_side(image, region)
         seconds = round(time.perf_counter() - started, 2)
-    log.info("Extracted %d side(s) in %.1fs", 2 if back else 1, seconds)  # never log card content
-    return {"engine": state["reader"].name, "seconds": seconds, "sides": {"front": front_side, "back": back_side}, **merged}
+    log.info("Read one side in %.1fs", seconds)  # never log card content
+    return {"engine": state["reader"].name, "seconds": seconds, "side": side, "fields": fields}
+
+
+@app.post("/v1/merge", dependencies=[Depends(authorise)])
+def merge(front: dict = Body(...), back: dict | None = Body(default=None)):
+    """One record from the fields of both sides. Quick: no image is involved."""
+    return contact_extraction.merge(front, back)

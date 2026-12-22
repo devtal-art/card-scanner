@@ -13,25 +13,18 @@ const explain = (error: unknown) => {
   return 'The camera could not be started. Upload a photo instead.';
 };
 
-export function Camera({ side, sides, onPhoto, onClose }: { side: Side; sides: Side[]; onPhoto: (side: Side, photo: Blob) => void; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+/** The live camera shown in a video element: start, torch, switching cameras and taking a still. */
+export function useLiveCamera(enabled = true) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
-  const [current, setCurrent] = useState(side);
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState('');
   const [cameras, setCameras] = useState<string[]>([]);
   const [camera, setCamera] = useState<string>();
   const [torch, setTorch] = useState<boolean | null>(null);
-  const [taken, setTaken] = useState<{ blob: Blob; url: string; advice: string[] } | null>(null);
 
   useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
-
-  useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     setReady(false);
     setProblem('');
@@ -58,20 +51,45 @@ export function Camera({ side, sides, onPhoto, onClose }: { side: Side; sides: S
       stream.current?.getTracks().forEach((t) => t.stop());
       stream.current = null;
     };
-  }, [camera]);
+  }, [camera, enabled]);
 
-  useEffect(() => () => { if (taken) URL.revokeObjectURL(taken.url); }, [taken]);
-
-  const capture = useCallback(async () => {
+  /** The whole frame is kept. The guide only helps with aim, so a card slightly outside it is not cut off. */
+  const still = useCallback(async () => {
     const source = video.current!;
     const canvas = document.createElement('canvas');
     canvas.width = source.videoWidth;
     canvas.height = source.videoHeight;
     canvas.getContext('2d')!.drawImage(source, 0, 0);
-    // The whole frame is kept. The guide only helps with aim, so a card slightly outside it is not cut off.
-    const blob = await frameToJpeg(canvas);
-    setTaken({ blob, url: URL.createObjectURL(blob), advice: await checkPhoto(blob) });
+    return frameToJpeg(canvas);
   }, []);
+  const toggleTorch = async () => {
+    await stream.current?.getVideoTracks()[0]?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }).then(() => setTorch(!torch), () => setTorch(null));
+  };
+  const switchCamera = cameras.length > 1
+    ? () => setCamera(cameras[(cameras.indexOf(camera ?? stream.current?.getVideoTracks()[0]?.getSettings().deviceId ?? '') + 1) % cameras.length])
+    : null;
+  const onLoadedData = () => setReady(true);
+  return { video, ready, problem, torch, toggleTorch, switchCamera, still, onLoadedData };
+}
+
+/** Full-screen camera window, used to retake one photo from the review page. */
+export function Camera({ side, sides, onPhoto, onClose }: { side: Side; sides: Side[]; onPhoto: (side: Side, photo: Blob) => void; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { video, ready, problem, torch, toggleTorch, switchCamera, still, onLoadedData } = useLiveCamera();
+  const [current, setCurrent] = useState(side);
+  const [taken, setTaken] = useState<{ blob: Blob; url: string; advice: string[] } | null>(null);
+
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  useEffect(() => () => { if (taken) URL.revokeObjectURL(taken.url); }, [taken]);
+
+  const capture = async () => {
+    const blob = await still();
+    setTaken({ blob, url: URL.createObjectURL(blob), advice: await checkPhoto(blob) });
+  };
 
   const use = () => {
     onPhoto(current, taken!.blob);
@@ -79,9 +97,6 @@ export function Camera({ side, sides, onPhoto, onClose }: { side: Side; sides: S
     const next = sides[sides.indexOf(current) + 1];
     if (next && current === side) setCurrent(next);
     else onClose();
-  };
-  const toggleTorch = async () => {
-    await stream.current?.getVideoTracks()[0]?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }).then(() => setTorch(!torch), () => setTorch(null));
   };
   const heading = sides.length > 1 ? `${current === 'front' ? 'Front' : 'Back'} of the card` : 'Business card';
 
@@ -92,7 +107,7 @@ export function Camera({ side, sides, onPhoto, onClose }: { side: Side; sides: S
         <button type="button" onClick={onClose} aria-label="Close camera"><i className="bi bi-x-lg" aria-hidden /></button>
       </header>
       <div className="cc-camera-view">
-        <video ref={video} playsInline muted onLoadedData={() => setReady(true)} hidden={Boolean(taken || problem)} />
+        <video ref={video} playsInline muted onLoadedData={onLoadedData} hidden={Boolean(taken || problem)} />
         {taken && <img src={taken.url} alt="The photo you just took" />}
         {!taken && !problem && <div className="cc-guide" aria-hidden><i /><i /><i /><i /></div>}
         {problem && <p className="cc-camera-problem" role="alert"><i className="bi bi-camera-video-off" aria-hidden /> {problem}</p>}
@@ -109,8 +124,7 @@ export function Camera({ side, sides, onPhoto, onClose }: { side: Side; sides: S
             <>
               <button type="button" className="cc-camera-side" onClick={toggleTorch} aria-pressed={torch ?? undefined} aria-label="Torch" style={{ visibility: torch === null ? 'hidden' : 'visible' }}><i className={`bi ${torch ? 'bi-lightning-charge-fill' : 'bi-lightning-charge'}`} aria-hidden /></button>
               <button type="button" className="cc-shutter" onClick={capture} disabled={!ready} aria-label="Take photo"><span /></button>
-              <button type="button" className="cc-camera-side" aria-label="Switch camera" style={{ visibility: cameras.length > 1 ? 'visible' : 'hidden' }}
-                onClick={() => setCamera(cameras[(cameras.indexOf(camera ?? stream.current?.getVideoTracks()[0]?.getSettings().deviceId ?? '') + 1) % cameras.length])}><i className="bi bi-arrow-repeat" aria-hidden /></button>
+              <button type="button" className="cc-camera-side" aria-label="Switch camera" style={{ visibility: switchCamera ? 'visible' : 'hidden' }} onClick={() => switchCamera?.()}><i className="bi bi-arrow-repeat" aria-hidden /></button>
             </>
           )}
       </footer>

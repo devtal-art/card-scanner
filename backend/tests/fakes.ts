@@ -24,16 +24,22 @@ export class FakeOcr {
   private server = http.createServer(async (req, res) => {
     const text = (await body(req)).toString('latin1');
     const quality = { width: 1000, height: 600, sharpness: 2, brightness: 200, contrast: 200, cardOutlineFound: true, warnings: [] };
-    this.sides = ['front', 'back'].filter((s) => text.includes(`name="${s}"`));
+    if (req.url === '/v1/merge') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ fields: this.card, conflicts: this.conflicts }));
+      return;
+    }
+    const name = text.includes('filename="back"') ? 'back' : 'front';
     this.busy = true;
     await new Promise((r) => setTimeout(r, this.delay));
     this.busy = false;
     res.writeHead(this.status, { 'content-type': 'application/json' });
     if (this.status !== 200) { res.end(JSON.stringify({ detail: 'The image could not be read.' })); return; }
-    const side = { quality, steps: [], width: 1000, height: 600, lines: [{ text: 'x', box: [], score: 0.98 }], ocrSeconds: 0.1, visionModelUsed: false, processedImage: CARD };
-    res.end(JSON.stringify({ engine: 'fake', seconds: 0.1, sides: { front: side, back: this.sides.includes('back') ? side : null }, fields: this.card, conflicts: this.conflicts }));
+    this.sides.push(name);
+    const side = { quality, steps: [], width: 1000, height: 600, lines: [{ text: 'x', box: [], score: 0.98 }], ocrSeconds: 0.1, processedImage: CARD };
+    res.end(JSON.stringify({ engine: 'fake', seconds: 0.1, side, fields: this.card }));
   });
   async start() { await listen(this.server, 18001); }
   stop() { this.server.close(); }
-  set(name: Field, company: Field = null) { this.card = { fullName: found(name), company: found(company), phones: [], emails: [], otherLinks: [], additionalInfo: '' }; this.conflicts = []; this.status = 200; }
+  set(name: Field, company: Field = null) { this.card = { fullName: found(name), company: found(company), phones: [], emails: [], otherLinks: [], additionalInfo: '' }; this.conflicts = []; this.status = 200; this.sides = []; }
 }

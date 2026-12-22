@@ -7,7 +7,7 @@ import { record } from './activity.js';
 async function eraseScan(scanId: string) {
   await storage.removeScan(scanId);
   await Scans.deleteOne({ _id: scanId });
-  await Promise.all([OcrJobs.deleteMany({ ref: scanId }), DuplicateReviews.deleteMany({ scanId }), Activities.deleteMany({ entity: 'scan', entityId: scanId })]);
+  await Promise.all([OcrJobs.deleteMany({ ref: { $in: [scanId, `${scanId}:front`, `${scanId}:back`] } }), DuplicateReviews.deleteMany({ scanId }), Activities.deleteMany({ entity: 'scan', entityId: scanId })]);
   await storage.removeScan(scanId); // a photo saved in the meantime
 }
 

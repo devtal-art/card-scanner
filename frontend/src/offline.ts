@@ -13,6 +13,8 @@ export interface Capture {
   id: string; userId: string; cardType: CardType; photos: Partial<Record<Side, Photo>>; createdAt: number;
   /** Set when the server refused it. It then waits for the user instead of retrying forever. */
   problem: string;
+  /** Sides the server already has, sent while the person was still taking photos. */
+  uploaded?: Side[];
 }
 interface Schema extends DBSchema { captures: { key: string; value: Capture; indexes: { user: string } } }
 
@@ -28,6 +30,17 @@ export async function saveCapture(capture: Capture) {
   announce();
   void navigator.storage?.persist?.(); // ask the browser not to clear waiting photos
 }
+/** Sends one photo for a capture. Creates the scan on the first photo, so the server can start reading the card. */
+export async function sendPhoto(captureId: string, side: Side, photo: Photo | undefined): Promise<Scan> {
+  const scan = await post<Scan>('/scans', { clientScanId: captureId, cardType: 'single' });
+  if (!photo) return api<Scan>(`/scans/${scan.id}/images/${side}`, 'DELETE');
+  const form = new FormData();
+  form.set('side', side);
+  form.set('source', photo.source);
+  form.set('image', photo.blob, `${side}.jpg`);
+  return api<Scan>(`/scans/${scan.id}/images`, 'POST', form, 120_000);
+}
+
 export async function removeCapture(id: string) {
   await (await db).delete('captures', id);
   announce();
@@ -35,16 +48,11 @@ export async function removeCapture(id: string) {
 
 /** Safe to repeat: the server recognises the capture's ID and never makes a second scan from it. */
 async function send(capture: Capture): Promise<string> {
-  const scan = await post<Scan>('/scans', { clientScanId: capture.id, cardType: capture.cardType });
+  const scan = await post<Scan>('/scans', { clientScanId: capture.id, cardType: 'single' });
   if (scan.status === 'draft') {
     for (const side of ['front', 'back'] as const) {
-      const photo = capture.photos[side];
-      if (!photo || (side === 'back' && capture.cardType === 'single')) continue;
-      const form = new FormData();
-      form.set('side', side);
-      form.set('source', photo.source);
-      form.set('image', photo.blob, `${side}.jpg`);
-      await api(`/scans/${scan.id}/images`, 'POST', form, 120_000);
+      const photo = side === 'back' && capture.cardType === 'single' ? undefined : capture.photos[side];
+      if (photo ? !capture.uploaded?.includes(side) : scan.images[side]) await sendPhoto(capture.id, side, photo);
     }
     await post(`/scans/${scan.id}/extract`);
   }

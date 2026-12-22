@@ -140,7 +140,39 @@ describe('photos', () => {
       expect((await send(member, scan.id, 'front', bad)).status).toBe(422);
     }
     expect((await send(member, scan.id, 'front', Buffer.alloc((config.MAX_IMAGE_MB + 1) * 1024 * 1024))).status).toBe(413);
-    expect((await send(member, scan.id, 'back')).status).toBe(422);
+  });
+
+  it('the back is optional: adding it makes a two-sided card, removing it a one-sided one', async () => {
+    const { body: scan } = await member.post('/scans', { clientScanId: randomUUID(), cardType: 'single' });
+    await send(member, scan.id, 'front');
+    expect((await send(member, scan.id, 'back')).body.cardType).toBe('double');
+    expect((await member.call('DELETE', `/scans/${scan.id}/images/back`)).body.cardType).toBe('single');
+  });
+
+  it('reads each side as soon as its photo arrives, and not again when the card is read', async () => {
+    const { body: scan } = await member.post('/scans', { clientScanId: randomUUID(), cardType: 'single' });
+    await send(member, scan.id, 'front');
+    await until(() => Scans.findById(scan.id).lean(), (s) => Boolean(s?.images.front?.read), 'early read');
+    await send(member, scan.id, 'back');
+    await until(() => Scans.findById(scan.id).lean(), (s) => Boolean(s?.images.back?.read), 'early read of the back');
+    expect(ocr.sides).toEqual(['front', 'back']);
+    await member.post(`/scans/${scan.id}/extract`);
+    const done = await until(async () => (await member.get(`/scans/${scan.id}`)).body, (s) => s.status !== 'processing', 'extraction');
+    expect(done).toMatchObject({ status: 'review_required', cardType: 'double' });
+    expect(ocr.sides).toEqual(['front', 'back']);
+  });
+
+  it('a photo replaced while it is being read never gets the old text', async () => {
+    const { body: scan } = await member.post('/scans', { clientScanId: randomUUID(), cardType: 'single' });
+    ocr.delay = 300;
+    await send(member, scan.id, 'front', await photo('#111'));
+    await until(async () => ocr.busy, Boolean, 'reading started');
+    const replaced = (await send(member, scan.id, 'front', await photo('#222'))).body.images.front.url as string;
+    ocr.delay = 0;
+    await until(() => Scans.findById(scan.id).lean(), (s) => Boolean(s?.images.front?.read), 'reading the new photo');
+    const stored = (await Scans.findById(scan.id).lean())!.images.front!;
+    expect(replaced).toContain(stored.key);
+    expect(stored.processedKey).toMatch(/-ocr\.jpg$/);
   });
 
   it('will not read a card with a missing photo', async () => {

@@ -14,6 +14,8 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().default('127.0.0.1'),
   PORT: z.coerce.number().int().default(4000),
+  // Local testing only: a second, https address, so phones on the same Wi-Fi may use the live camera. Hosts provide https themselves.
+  HTTPS_PORT: z.coerce.number().int().optional(),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/cardcapture'),
   APP_SECRET: z.string().min(32, 'APP_SECRET must be at least 32 characters. Run "npm run setup" to create one.'),
   ADMIN_EMAIL: z.string().trim().toLowerCase().default(''),

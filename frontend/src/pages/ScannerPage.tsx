@@ -1,101 +1,234 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { ApiError } from '../api';
-import { Camera } from '../components/Camera';
-import { PhotoSlot } from '../components/PhotoSlot';
-import { removeCapture, saveCapture, uploadCapture, useCaptures, type Capture, type Photo } from '../offline';
-import type { CardType, Side } from '../types';
-import { Action, Alert, Card, cardTypeLabel, PageHeader, useSession, useToast, when } from '../ui';
+import { Link, useNavigate } from 'react-router';
+import { api, ApiError, messageOf } from '../api';
+import { liveCamera, useLiveCamera } from '../components/Camera';
+import { removeCapture, saveCapture, sendPhoto, uploadCapture, useCaptures, type Capture, type Photo } from '../offline';
+import { checkPhoto, prepareFile } from '../photo';
+import type { Side } from '../types';
+import { Action, Alert, cardTypeLabel, Modal, useSession, useToast, when } from '../ui';
 
-const TYPES: { type: CardType; icon: string; desc: string }[] = [
-  { type: 'single', icon: 'bi-person-vcard', desc: 'All the details are on the front.' },
-  { type: 'double', icon: 'bi-layers', desc: 'Front and back are combined into one contact.' },
-];
+const SIDE_LABEL: Record<Side, string> = { front: 'Front', back: 'Back' };
+const newCaptureId = () => crypto.randomUUID?.() ?? fallbackId();
+/** Phones and tablets. Only there does a file input open the camera app; on a computer it opens a file window. */
+const touchDevice = () => window.matchMedia?.('(pointer: coarse)').matches ?? false;
 
-export function Steps({ at }: { at: number }) {
-  return (
-    <ol className="cc-steps" aria-label="Progress">
-      {['Card type', 'Photos', 'Read card', 'Review', 'Save'].map((label, i) => (
-        <li key={label} className={i < at ? 'is-done' : i === at ? 'is-now' : ''} aria-current={i === at ? 'step' : undefined}>
-          <span className="lh-step-num">{i < at ? <i className="bi bi-check-lg" aria-hidden /> : i + 1}</span><span>{label}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
+/**
+ * Point, shoot, save. The camera opens at once on the front of the card; the back is optional.
+ * Each photo is sent as soon as it is taken, so the server reads it while the next one is taken.
+ */
 export function ScannerPage() {
-  const { user } = useSession();
-  const [cardType, setCardType] = useState<CardType | null>(null);
-  const [photos, setPhotos] = useState<Partial<Record<Side, Photo>>>({});
-  const [camera, setCamera] = useState<Side | null>(null);
-  const [sending, setSending] = useState(false);
-  // Kept between tries, so pressing Read card again never makes a second scan.
-  const captureId = useRef('');
+  const { user, offline } = useSession();
   const toast = useToast();
   const navigate = useNavigate();
+  const live = liveCamera();
+  const camera = useLiveCamera(live);
+  const [photos, setPhotos] = useState<Partial<Record<Side, Photo>>>({});
+  const [aiming, setAiming] = useState<Side | null>('front');
+  const [advice, setAdvice] = useState<Partial<Record<Side, string>>>({});
+  const [saving, setSaving] = useState(false);
+  const [showWaiting, setShowWaiting] = useState(false);
+  const waiting = useCaptures(user.id);
+  const gallery = useRef<HTMLInputElement>(null);
+  const phoneCamera = useRef<HTMLInputElement>(null);
 
-  const sides: Side[] = cardType === 'double' ? ['front', 'back'] : ['front'];
-  const missing = sides.filter((s) => !photos[s]);
-  const setPhoto = useCallback((side: Side, photo: Photo | undefined) => setPhotos((all) => ({ ...all, [side]: photo })), []);
+  // Sending in the background. Kept in refs so that a quick series of changes is sent in order.
+  const captureId = useRef(newCaptureId());
+  const sent = useRef<Partial<Record<Side, Photo>>>({});
+  const latest = useRef(photos);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const scanId = useRef('');
+  const saved = useRef(false);
 
-  // Photos that have not been sent would be lost by closing the tab.
-  const unsent = Object.values(photos).some(Boolean) && !sending;
+  const sync = useCallback(() => {
+    queue.current = queue.current.then(async () => {
+      for (const side of ['front', 'back'] as const) {
+        const photo = latest.current[side];
+        if (photo === sent.current[side] || (!photo && !scanId.current)) continue;
+        try {
+          scanId.current = (await sendPhoto(captureId.current, side, photo)).id;
+          sent.current[side] = photo;
+        } catch {
+          return; // no connection or a refusal: saving sends it again, or keeps it on this device
+        }
+      }
+    });
+  }, []);
+
+  // Leaving without saving: nothing is kept on the server.
+  useEffect(() => () => {
+    if (!saved.current) void queue.current.then(() => scanId.current && api(`/scans/${scanId.current}`, 'DELETE').catch(() => {}));
+  }, []);
+
+  // Photos that have not been saved would be lost by closing the tab.
+  const unsaved = Boolean(photos.front || photos.back) && !saving;
   useEffect(() => {
-    if (!unsent) return;
+    if (!unsaved) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [unsent]);
+  }, [unsaved]);
 
-  const send = async () => {
-    captureId.current ||= crypto.randomUUID?.() ?? fallbackId();
-    const capture: Capture = { id: captureId.current, userId: user.id, cardType: cardType!, photos: Object.fromEntries(sides.map((s) => [s, photos[s]])), createdAt: Date.now(), problem: '' };
-    setSending(true);
+  const setPhoto = (side: Side, photo: Photo | undefined) => {
+    latest.current = { ...latest.current, [side]: photo };
+    setPhotos(latest.current);
+    setAdvice((all) => ({ ...all, [side]: undefined }));
+    if (photo) void checkPhoto(photo.blob).then((found) => setAdvice((all) => ({ ...all, [side]: found[0] })), () => {});
+    sync();
+  };
+  const took = (side: Side, photo: Photo) => {
+    setPhoto(side, photo);
+    setAiming(null);
+  };
+  const shoot = async () => {
+    if (aiming) took(aiming, { blob: await camera.still(), source: 'camera' });
+  };
+  const pick = async (file: File | undefined, source: Photo['source']) => {
+    if (!file) return;
     try {
-      await saveCapture(capture); // kept on the device first, so nothing is lost if the upload stops half-way
-      navigate(`/scans/${await uploadCapture(capture.id)}`);
+      took(aiming ?? (latest.current.front ? 'back' : 'front'), { blob: await prepareFile(file), source });
     } catch (error) {
-      setSending(false);
-      if (error instanceof ApiError && !error.offline) throw error;
-      setPhotos({});
-      setCardType(null);
-      captureId.current = '';
-      toast('Saved on this device. It will upload when you are back online.', 'info');
+      toast(messageOf(error), 'danger');
+    }
+  };
+  /** The back comes from wherever the front came from: no second choice to make. */
+  const addBack = () => {
+    const front = latest.current.front;
+    if (front?.source === 'upload') gallery.current!.click();
+    else if (shutter) setAiming('back');
+    else if (touch) phoneCamera.current!.click();
+    else gallery.current!.click();
+  };
+  const remove = (side: Side) => {
+    setPhoto(side, undefined);
+    if (side === 'front') setAiming('front');
+  };
+  const startOver = () => {
+    captureId.current = newCaptureId();
+    sent.current = {};
+    scanId.current = '';
+    latest.current = {};
+    setPhotos({});
+    setAdvice({});
+    setAiming('front');
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await queue.current;
+      const current = latest.current;
+      const uploaded = (['front', 'back'] as const).filter((s) => current[s] && sent.current[s] === current[s]);
+      const capture: Capture = {
+        id: captureId.current, userId: user.id, cardType: current.back ? 'double' : 'single', photos: current, createdAt: Date.now(), problem: '', uploaded,
+      };
+      await saveCapture(capture); // kept on the device first, so nothing is lost if the upload stops half-way
+      saved.current = true;
+      try {
+        navigate(`/scans/${await uploadCapture(capture.id)}`);
+      } catch (error) {
+        if (error instanceof ApiError && !error.offline) throw error;
+        toast('Saved on this device. It will upload when you are back online.', 'info');
+        saved.current = false;
+        startOver();
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
+  const target = aiming ?? 'front';
+  const both = photos.front && photos.back;
+  const shutter = live && !camera.problem;
+  const touch = touchDevice();
   return (
-    <>
-      <PageHeader icon="bi-camera" title="Scan Business Card" desc="Take a photo or upload one. Nothing is saved to contacts until you approve it." />
-      <Steps at={sending ? 2 : cardType ? 1 : 0} />
-      <Waiting userId={user.id} />
-      <Card title="What kind of card is it?" icon="bi-card-heading">
-        <div className="cc-types" role="radiogroup" aria-label="Card type">
-          {TYPES.map(({ type, icon, desc }) => (
-            <button key={type} type="button" role="radio" aria-checked={cardType === type} className={`cc-type ${cardType === type ? 'is-active' : ''}`} onClick={() => { if (type !== cardType) captureId.current = ''; setCardType(type); }} disabled={sending}>
-              <i className={`bi ${icon}`} aria-hidden /><span><strong>{cardTypeLabel(type)} card</strong><span>{desc}</span></span>
-            </button>
-          ))}
+    <div className="cc-scanner" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void pick(e.dataTransfer.files[0], 'upload'); }}>
+      <input ref={gallery} type="file" accept="image/*" hidden data-testid="gallery" onChange={(e) => { void pick(e.target.files?.[0], 'upload'); e.target.value = ''; }} />
+      <input ref={phoneCamera} type="file" accept="image/*" capture="environment" hidden data-testid="phone-camera" onChange={(e) => { void pick(e.target.files?.[0], 'camera'); e.target.value = ''; }} />
+
+      <div className="cc-scanner-top">
+        <Link to="/" className="cc-scanner-pill"><i className="bi bi-grid-1x2" aria-hidden /> Dashboard</Link>
+        <Link to="/contacts" className="cc-scanner-pill"><i className="bi bi-person-vcard" aria-hidden /> Saved cards</Link>
+        {offline && <span className="cc-scanner-pill is-warning cc-phone-only"><i className="bi bi-wifi-off" aria-hidden /> Offline</span>}
+        {waiting.length > 0 && <button type="button" className="cc-scanner-pill is-warning" onClick={() => setShowWaiting(true)}><i className="bi bi-cloud-upload" aria-hidden /> {waiting.length} waiting</button>}
+        <span className="cc-grow" />
+        {shutter && camera.switchCamera && <button type="button" className="cc-scanner-round" aria-label="Switch camera" onClick={camera.switchCamera}><i className="bi bi-arrow-repeat" aria-hidden /></button>}
+        {shutter && camera.torch !== null && <button type="button" className="cc-scanner-round" aria-label="Torch" aria-pressed={camera.torch} onClick={() => void camera.toggleTorch()}><i className={`bi ${camera.torch ? 'bi-lightning-charge-fill' : 'bi-lightning-charge'}`} aria-hidden /></button>}
+      </div>
+
+      <div className={`cc-scanner-view ${aiming ? '' : 'is-resting'}`}>
+        {live && <video ref={camera.video} playsInline muted onLoadedData={camera.onLoadedData} hidden={Boolean(camera.problem)} />}
+        <span className="cc-scanner-label">{target === 'front' ? 'Front of the card' : 'Back of the card'}</span>
+        {shutter ? (
+          <>
+            <div className="cc-guide cc-scanner-guide" aria-hidden><i /><i /><i /><i /></div>
+            {aiming && <p className="cc-scanner-hint" role="status">{aiming === 'front' ? 'Fit the card inside the frame' : 'Fit the back of the card inside the frame'}</p>}
+          </>
+        ) : aiming && (
+          <div className="cc-scanner-nocamera">
+            {camera.problem && <p role="alert"><i className="bi bi-camera-video-off" aria-hidden /> {camera.problem}</p>}
+            {!live && !touch && <p role="alert"><i className="bi bi-shield-lock" aria-hidden /> The browser only opens the camera on a secure link (one that starts with https://). Choose a photo of the card instead.</p>}
+            {touch && <button type="button" className="lh-btn lh-btn-lg cc-scanner-go" onClick={() => phoneCamera.current!.click()}><i className="bi bi-camera" aria-hidden /> Take a photo of the {target}</button>}
+            <button type="button" className={`lh-btn lh-btn-lg ${touch ? 'cc-scanner-ghost' : 'cc-scanner-go'}`} onClick={() => gallery.current!.click()}><i className="bi bi-images" aria-hidden /> {touch ? 'Choose from gallery' : `Choose a photo of the ${target}`}</button>
+            <p className="cc-scanner-small cc-desktop">or drop a photo here</p>
+          </div>
+        )}
+      </div>
+
+      {aiming ? (
+        <div className="cc-scanner-bottom">
+          <div className="cc-scanner-slot">
+            {aiming === 'back' && photos.front ? <button type="button" className="cc-scanner-done" onClick={() => setAiming(null)} aria-label="Front done. Show the photos"><Preview photo={photos.front} /><span>Front done</span></button>
+              : photos.front ? <button type="button" className="cc-scanner-round" onClick={() => setAiming(null)} aria-label="Back to the photos"><i className="bi bi-x-lg" aria-hidden /></button> : null}
+          </div>
+          <div className="cc-scanner-shutter">
+            {shutter && <><button type="button" className="cc-shutter" onClick={() => void shoot()} disabled={!camera.ready} aria-label="Take photo"><span /></button><span>Tap to take photo</span></>}
+          </div>
+          <div className="cc-scanner-slot">
+            {shutter && <button type="button" className="cc-scanner-gallery" onClick={() => gallery.current!.click()} aria-label="Choose from gallery"><i className="bi bi-images" aria-hidden /><span>Gallery</span></button>}
+          </div>
         </div>
-      </Card>
-      {cardType && (
-        <Card title={cardType === 'double' ? 'Add both sides' : 'Add a photo'} icon="bi-images">
-          <div className={`cc-slots ${cardType === 'double' ? 'is-double' : ''}`}>
-            {sides.map((side) => (
-              <PhotoSlot key={side} side={side} title={cardType === 'double' ? `${side === 'front' ? 'Front' : 'Back'} of card` : 'Front of card'} photo={photos[side]}
-                onPhoto={(p) => setPhoto(side, p)} onRemove={() => setPhoto(side, undefined)} onCamera={() => setCamera(side)} />
-            ))}
+      ) : (
+        <section className="cc-scanner-sheet" aria-label="Photos taken">
+          <h2>{both ? 'Front and back captured' : 'Front captured'}</h2>
+          <p>{both ? 'Ready to save. Tap × to take a photo again.' : 'Back side has details too? Tap the + box. If not, just save.'}</p>
+          <div className="cc-scanner-thumbs">
+            {(['front', 'back'] as const).map((side) => {
+              const photo = photos[side];
+              if (photo) {
+                return (
+                  <figure key={side}>
+                    <div className="cc-scanner-thumb"><Preview photo={photo} />
+                      <button type="button" className="cc-scanner-x" aria-label={`Remove the ${side} photo`} onClick={() => remove(side)} disabled={saving}><i className="bi bi-x" aria-hidden /></button>
+                    </div>
+                    <figcaption>{SIDE_LABEL[side]}{advice[side] && <small className="cc-scanner-advice"><i className="bi bi-exclamation-triangle" aria-hidden /> {advice[side]}</small>}</figcaption>
+                  </figure>
+                );
+              }
+              return side === 'back' && (
+                <figure key={side}>
+                  <button type="button" className="cc-scanner-thumb cc-scanner-add" onClick={addBack} disabled={saving} aria-label="Add the back of the card"><i className="bi bi-plus-lg" aria-hidden /></button>
+                  <figcaption className="cc-scanner-optional">Back (optional)</figcaption>
+                </figure>
+              );
+            })}
           </div>
-          <div className="cc-actions cc-submit">
-            {missing.length > 0 && <span className="cc-muted">Add {cardType === 'double' && missing.length === 2 ? 'both photos' : cardType === 'double' ? `the ${missing[0]}` : 'a photo'} to continue</span>}
-            <Action run={send} icon="bi-card-text" disabled={missing.length > 0} className="lh-btn-lg">Read card</Action>
-          </div>
-        </Card>
+          <Action run={save} icon="bi-check-lg" className="lh-btn-lg cc-scanner-save" disabled={!photos.front || saving}>{saving ? 'Saving…' : 'Save card'}</Action>
+        </section>
       )}
-      {camera && <Camera side={camera} sides={camera === 'front' && !photos.back ? sides : [camera]} onPhoto={(side, blob) => setPhoto(side, { blob, source: 'camera' })} onClose={() => setCamera(null)} />}
-    </>
+
+      {showWaiting && <Modal title={`Waiting to upload (${waiting.length})`} onClose={() => setShowWaiting(false)}><Waiting userId={user.id} /></Modal>}
+    </div>
   );
+}
+
+function Preview({ photo }: { photo: Photo }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const next = URL.createObjectURL(photo.blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [photo]);
+  return url ? <img src={url} alt="" /> : null;
 }
 
 /** randomUUID only exists on HTTPS and localhost. */
@@ -110,9 +243,9 @@ export function fallbackId() {
 function Waiting({ userId }: { userId: string }) {
   const captures = useCaptures(userId);
   const navigate = useNavigate();
-  if (!captures.length) return null;
+  if (!captures.length) return <p className="cc-muted">Everything has been uploaded.</p>;
   return (
-    <Card title={`Waiting to upload (${captures.length})`} icon="bi-cloud-upload">
+    <>
       <Alert tone="info">These photos are stored only on this device. They upload by themselves while CardCapture is open and online.</Alert>
       <ul className="cc-waiting">
         {captures.map((c) => (
@@ -123,6 +256,6 @@ function Waiting({ userId }: { userId: string }) {
           </li>
         ))}
       </ul>
-    </Card>
+    </>
   );
 }

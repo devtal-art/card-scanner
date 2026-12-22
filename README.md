@@ -2,7 +2,7 @@
 
 Scan business cards, check the details, and save them to shared contacts. Export any of them to CSV for Excel or Google Sheets.
 
-Scan → Extract → Review → Check for duplicates → Approve → MongoDB → CSV export
+Photo (front, optional back) → Read while you scan → Check → Duplicates: keep, remove or update → MongoDB → CSV export
 
 Text is read by PaddleOCR's models inside CardCapture itself. No paid or cloud AI service is used.
 

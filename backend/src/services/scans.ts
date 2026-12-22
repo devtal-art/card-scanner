@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import sharp from 'sharp';
 import {
   CONTACT_FIELDS, Contacts, DuplicateReviews, OcrJobs, Scans,
-  type CardType, type Contact, type ContactField, type ContactFields, type Decision, type Scan, type ScanStatus, type Side, type User,
+  type CardType, type Contact, type ContactField, type ContactFields, type Decision, type Scan, type ScanStatus, type Side, type SideRead, type User,
 } from '../db/models.js';
 import { newId } from '../lib/crypto.js';
 import { conflict, forbidden, invalid, isDuplicateKey, notFound } from '../lib/errors.js';
@@ -66,7 +66,6 @@ const removeOrphans = async (scanId: string) => { if (!(await Scans.exists({ _id
 
 export async function addImage(scan: Scan, side: Side, data: Buffer, source: 'camera' | 'upload') {
   if (!EDITABLE.includes(scan.status)) throw locked();
-  if (side === 'back' && scan.cardType === 'single') throw invalid('This is a single-sided card, so it has no back photo.');
   // The file's real content decides what it is; its name and declared type are ignored.
   const meta = await sharp(data, { limitInputPixels: 25_000_000 }).metadata().catch(() => null);
   const extension = meta && EXTENSIONS[meta.format];
@@ -79,18 +78,23 @@ export async function addImage(scan: Scan, side: Side, data: Buffer, source: 'ca
   const image = { key, processedKey: '', width, height, source, quality: null, uploadedAt: new Date() };
   // Quality is measured when the card is read; the browser has already given advice on the photo.
   // A new photo makes earlier results out of date. The other side's photo is left alone.
-  const updated = await advance(scan._id, EDITABLE, { ...RESET, [`images.${side}`]: image, 'timeline.uploadedAt': new Date() });
+  // The back is optional: adding one makes it a two-sided card.
+  const updated = await advance(scan._id, EDITABLE, {
+    ...RESET, [`images.${side}`]: image, 'timeline.uploadedAt': new Date(), ...(side === 'back' && { cardType: 'double' }),
+  });
   if (!updated) {
     await storage.remove(key);
     await removeOrphans(scan._id);
     throw locked();
   }
   await dropImage(scan.images[side]);
+  // Read this side straight away, while the person takes the next photo.
+  await ocrQueue.enqueue(`${scan._id}:${side}`);
   return updated;
 }
 
 export async function removeImage(scan: Scan, side: Side) {
-  const updated = await advance(scan._id, EDITABLE, { ...RESET, [`images.${side}`]: null });
+  const updated = await advance(scan._id, EDITABLE, { ...RESET, [`images.${side}`]: null, ...(side === 'back' && { cardType: 'single' }) });
   if (!updated) throw locked();
   await dropImage(scan.images[side]);
   return updated;
@@ -116,34 +120,55 @@ export async function startExtraction(scan: Scan) {
 const thumbnail = (photo: Buffer) =>
   sharp(photo).resize(124, 76, { fit: 'cover' }).jpeg({ quality: 65 }).toBuffer().then((small) => `data:image/jpeg;base64,${small.toString('base64')}`, () => '');
 
-/** Queue handler: run OCR for a scan and store the result. */
-export async function processScan(scanId: string): Promise<string> {
-  const scan = await Scans.findById(scanId).lean<Scan>();
-  if (!scan || scan.status !== 'processing' || !scan.images.front) return 'skipped';
-  const { front, back } = scan.images;
-  const [frontPhoto, backPhoto] = await Promise.all([storage.read(front.key), back ? storage.read(back.key) : undefined]);
-  const result = await ocr.extract({ front: frontPhoto, back: backPhoto });
-
-  const images: Record<string, unknown> = {};
-  await Promise.all((['front', 'back'] as const).map(async (side) => {
-    const output = result.sides[side];
-    if (!output) return;
-    const photo = Buffer.from(output.processedImage, 'base64');
-    const processedKey = `scans/${scan._id}/${side}-${randomBytes(6).toString('hex')}-ocr.jpg`;
-    await storage.put(processedKey, photo);
-    images[`images.${side}.processedKey`] = processedKey;
-    images[`images.${side}.quality`] = output.quality;
-    if (side === 'front') images['images.front.thumbnail'] = await thumbnail(photo);
-    const previous = scan.images[side]?.processedKey;
-    if (previous) await storage.remove(previous);
-  }));
-  const strip = (side: ocr.OcrSide | null) => side && {
-    lines: side.lines, steps: side.steps, width: side.width, height: side.height, seconds: side.ocrSeconds,
+/**
+ * Read one side and keep the result with its photo. Stored only if that photo is still the one on the scan,
+ * so a photo replaced in the meantime is never given the old photo's text.
+ */
+async function readSide(scan: Scan, side: Side): Promise<SideRead | null> {
+  const image = scan.images[side];
+  if (!image) return null;
+  if (image.read) return image.read;
+  const result = await ocr.read(await storage.read(image.key), side);
+  const photo = Buffer.from(result.side.processedImage, 'base64');
+  const processedKey = `scans/${scan._id}/${side}-${randomBytes(6).toString('hex')}-ocr.jpg`;
+  await storage.put(processedKey, photo);
+  const read: SideRead = {
+    engine: result.engine, fields: result.fields, lines: result.side.lines, steps: result.side.steps,
+    width: result.side.width, height: result.side.height, seconds: result.side.ocrSeconds,
   };
+  const stored = await Scans.updateOne({ _id: scan._id, [`images.${side}.key`]: image.key }, { $set: {
+    [`images.${side}.processedKey`]: processedKey, [`images.${side}.quality`]: result.side.quality, [`images.${side}.read`]: read,
+    ...(side === 'front' && { 'images.front.thumbnail': await thumbnail(photo) }),
+  } });
+  if (!stored.modifiedCount) {
+    await storage.remove(processedKey);
+    await removeOrphans(scan._id);
+    return null;
+  }
+  if (image.processedKey) await storage.remove(image.processedKey);
+  return read;
+}
+
+/** Queue handler. "SC-…:front" reads one side early; a plain scan ID reads whatever is left and builds the result. */
+export async function processScan(ref: string): Promise<string> {
+  const [scanId = '', early] = ref.split(':') as [string, Side | undefined];
+  const scan = await Scans.findById(scanId).lean<Scan>();
+  if (early) {
+    if (!scan || ![...EDITABLE, 'processing'].includes(scan.status)) return 'skipped';
+    // A head start only: if it fails, reading the card tries again and reports any problem.
+    return readSide(scan, early).then(() => 'done', () => 'skipped');
+  }
+  if (!scan || scan.status !== 'processing' || !scan.images.front) return 'skipped';
+  const front = await readSide(scan, 'front');
+  const back = scan.images.back ? await readSide(scan, 'back') : null;
+  if (!front || (scan.images.back && !back)) return 'skipped'; // the photo changed: no longer being read
+  const merged = await ocr.merge(front.fields, back?.fields ?? null);
+  const strip = (side: SideRead | null) => side && { lines: side.lines, steps: side.steps, width: side.width, height: side.height, seconds: side.seconds };
+  const seconds = Math.round((front.seconds + (back?.seconds ?? 0)) * 100) / 100;
   const updated = await advance(scanId, ['processing'], {
-    ...images, status: 'review_required', 'timeline.processedAt': new Date(),
-    ocr: { engine: result.engine, seconds: result.seconds, sides: { front: strip(result.sides.front), back: strip(result.sides.back) } },
-    extraction: { fields: result.fields, conflicts: result.conflicts },
+    status: 'review_required', 'timeline.processedAt': new Date(),
+    ocr: { engine: front.engine, seconds, sides: { front: strip(front), back: strip(back) } },
+    extraction: { fields: merged.fields, conflicts: merged.conflicts },
   });
   if (!updated) await removeOrphans(scanId);
   return 'done';
@@ -316,7 +341,7 @@ export async function listScans(user: User, q: { status?: string; userId?: strin
   const filter = { ...(owner && { userId: owner }), ...(statuses?.length && { status: { $in: statuses } }) };
   const [total, rows] = await Promise.all([
     Scans.countDocuments(filter),
-    Scans.find(filter, { ocr: 0 }).sort({ createdAt: -1 }).skip((q.page - 1) * q.pageSize).limit(q.pageSize).lean<Scan[]>(),
+    Scans.find(filter, { ocr: 0, 'images.front.read': 0, 'images.back.read': 0 }).sort({ createdAt: -1 }).skip((q.page - 1) * q.pageSize).limit(q.pageSize).lean<Scan[]>(),
   ]);
   const names = await userNames(rows.map((s) => s.userId));
   const value = (s: Scan, field: 'fullName' | 'company') => {

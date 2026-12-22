@@ -14,7 +14,8 @@ export function DashboardPage() {
   const label = (text: string) => (mine ? mine + text.toLowerCase() : text);
   return (
     <>
-      <PageHeader icon="bi-grid-1x2" title="Dashboard" desc="Scan a card, check the details, and share the contact with your team." />
+      <PageHeader icon="bi-grid-1x2" title="Dashboard" desc="Scan a card, check the details, and share the contact with your team."
+        actions={<Link to="/scan" className="lh-btn lh-btn-primary lh-btn-lg cc-scan-cta"><i className="bi bi-camera" aria-hidden /> Scan a card</Link>} />
       <Loaded from={stats}>{(s) => (
         <div className="lh-dash">
           <section className="lh-dash-stats cc-stats" aria-label="Overview">

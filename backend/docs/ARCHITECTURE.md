@@ -34,4 +34,8 @@ Browser (React PWA) ──> Backend (Express) ──> MongoDB          contacts,
 
 ## Scan statuses
 
-Draft → Processing → Review required → (Duplicate review) → Approved → Saved. Failed means the card could not be read. The user can retry, replace the photo or type the details.
+Draft → Processing → Review required → (Duplicate review) → Approved → Saved.
+
+The scanner opens on the camera (on phones it is the first screen; on computers the dashboard is). There is no card type to choose: the back is an optional second photo, and adding it makes the scan two-sided. Each photo is uploaded as soon as it is taken, and the server reads that side straight away (queue job `SC-…:front` or `:back`), so the front is being read while the back is photographed. Pressing Save card reads whatever is left and merges the sides. A side's result is kept with its photo and is only used while that photo is unchanged. Leaving the scanner without saving deletes the draft.
+
+When a card matches a saved contact, the user keeps it as a new contact, removes the card, or updates the existing contact field by field. Failed means the card could not be read. The user can retry, replace the photo or type the details.

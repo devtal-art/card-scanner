@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { deleteScan } from '../pages/HistoryPage';
 import { ApiError, get, post } from '../api';
 import type { FieldName, Fields, Match, Scan } from '../types';
-import { Action, Alert, Badge, Card, Loaded, onDay, useLoad, useToast } from '../ui';
+import { Action, Badge, Card, Loaded, onDay, useLoad, useToast } from '../ui';
 import { FIELD_ORDER, LABELS, showValue } from './ContactForm';
 
 type Choice = 'old' | 'new' | 'both';
@@ -66,23 +68,59 @@ function Compare({ scan, match, scanned, onDone, onStale }: { scan: Scan; match:
   );
 }
 
+/** The card may be someone already saved: keep it as a new contact, remove it, or (less often) update the existing one. */
 export function DuplicatePanel({ scan, onDone }: { scan: Scan; onDone: (scan: Scan) => void }) {
   const found = useLoad(() => get<{ scanned: Fields; matches: Match[] }>(`/scans/${scan.id}/duplicates`), [scan.id]);
   const [selected, setSelected] = useState<string>();
+  const [updating, setUpdating] = useState(false);
   const toast = useToast();
+  const navigate = useNavigate();
   const decide = (action: 'create' | 'cancel') => async () => {
     const done = await post<Scan>(`/scans/${scan.id}/duplicate-decision`, { action });
-    if (action === 'create') toast('Saved as a new contact');
+    if (action === 'create') toast('Kept as a new contact');
     onDone(done);
+  };
+  const remove = async () => {
+    if (!(await deleteScan(scan))) return;
+    toast('Card removed. Nothing was saved.');
+    navigate('/scan', { replace: true });
   };
   return (
     <Loaded from={found}>{({ scanned, matches }) => {
       const match = matches.find((m) => m.contactId === selected) ?? matches[0];
       return (
         <>
-          <Alert tone="warning">{matches.length ? 'This person may already be in your contacts. Nothing has been saved yet. Update the existing contact, or save this card as a new one.' : 'The contact that matched is no longer there. You can save this card as a new contact.'}</Alert>
-          {match && (
-            <Card title={matches.length > 1 ? `${matches.length} possible matches` : 'Possible match'} icon="bi-people">
+          <Card className="cc-duplicate">
+            <div className="cc-duplicate-head">
+              <i className="bi bi-people-fill" aria-hidden />
+              <div>
+                <h2>{matches.length ? 'Already in your contacts?' : 'The matching contact was removed'}</h2>
+                <p>{matches.length ? 'This card looks like someone you have already saved. Nothing has been saved yet.' : 'You can keep this card as a new contact.'}</p>
+              </div>
+            </div>
+            {matches.length > 0 && (
+              <ul className="cc-duplicate-list">
+                {matches.map((m) => (
+                  <li key={m.contactId}>
+                    <Link to={`/contacts/${m.contactId}`} target="_blank"><strong>{m.contact.fullName || m.contact.company}</strong></Link>
+                    <span>{[m.contact.fullName && m.contact.company, m.contact.designation].filter(Boolean).join(', ') || 'No company'}</span>
+                    <span className="cc-muted">{[...m.contact.phones.map((p) => p.number), ...m.contact.emails].slice(0, 2).join(' · ')}</span>
+                    <Badge tone={m.priority <= 3 ? 'warning' : 'muted'}>{m.reason}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="cc-actions cc-duplicate-actions">
+              <Action run={decide('create')} icon="bi-person-plus">Keep as new contact</Action>
+              <Action run={remove} variant="danger" icon="bi-trash3">Remove this card</Action>
+            </div>
+            <div className="cc-duplicate-more">
+              {match && <button type="button" className="cc-link" aria-expanded={updating} onClick={() => setUpdating(!updating)}>{updating ? 'Hide' : 'Update the existing contact instead'}</button>}
+              <Action run={decide('cancel')} variant="outline" small>Back to the details</Action>
+            </div>
+          </Card>
+          {match && updating && (
+            <Card title={matches.length > 1 ? `Update one of ${matches.length} contacts` : 'Update the existing contact'} icon="bi-person-check">
               <div className="cc-matches" role="radiogroup" aria-label="Possible matches">
                 {matches.map((m) => (
                   <button key={m.contactId} type="button" role="radio" aria-checked={m === match} className={`cc-match ${m === match ? 'is-active' : ''}`} onClick={() => setSelected(m.contactId)}>
@@ -96,10 +134,6 @@ export function DuplicatePanel({ scan, onDone }: { scan: Scan; onDone: (scan: Sc
               <Compare key={`${match.contactId}-${match.contact.rev}`} scan={scan} match={match} scanned={scanned} onDone={onDone} onStale={found.reload} />
             </Card>
           )}
-          <div className="cc-actions">
-            <Action run={decide('create')} variant="secondary" icon="bi-person-plus">Save as new contact</Action>
-            <Action run={decide('cancel')} variant="secondary" icon="bi-arrow-left">Cancel and review later</Action>
-          </div>
         </>
       );
     }}</Loaded>

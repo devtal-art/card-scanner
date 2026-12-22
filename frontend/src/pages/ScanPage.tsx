@@ -8,7 +8,18 @@ import { prepareFile } from '../photo';
 import type { Extracted, FieldName, Fields, Scan, Side } from '../types';
 import { Action, Alert, Card, cardTypeLabel, Loaded, PageHeader, StatusBadge, useLoad, useSession, useToast, when, Zoomable } from '../ui';
 import { deleteScan } from './HistoryPage';
-import { Steps } from './ScannerPage';
+/** Where a card is: photos, reading, checking, saved. */
+export function Steps({ at }: { at: number }) {
+  return (
+    <ol className="cc-steps" aria-label="Progress">
+      {['Photos', 'Reading', 'Check', 'Saved'].map((label, i) => (
+        <li key={label} className={i < at ? 'is-done' : i === at ? 'is-now' : ''} aria-current={i === at ? 'step' : undefined}>
+          <span className="lh-step-num">{i < at ? <i className="bi bi-check-lg" aria-hidden /> : i + 1}</span><span>{label}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 const sidesOf = (scan: Scan): Side[] => (scan.cardType === 'double' ? ['front', 'back'] : ['front']);
 const EDITABLE = ['draft', 'failed', 'review_required'];
@@ -32,10 +43,10 @@ export function ScanPage() {
     <Loaded from={scan}>{(s) => (
       <>
         <PageHeader icon="bi-person-vcard" title={`Scan ${s.id}`} desc={`${cardTypeLabel(s.cardType)} card, scanned by ${s.by} on ${when(s.createdAt)}`} actions={<><StatusBadge status={s.status} />{(user.role === 'admin' || !s.contactId) && <Action small variant="secondary" icon="bi-trash3" run={async () => { if (await deleteScan(s)) { toast('Card deleted'); navigate('/history', { replace: true }); } }}>Delete</Action>}</>} />
-        {s.status === 'draft' || s.status === 'processing' ? <><Steps at={s.status === 'draft' ? 1 : 2} /><Reading scan={s} onChange={scan.set} /></>
-          : s.status === 'review_required' || s.status === 'failed' ? <><Steps at={3} /><Review key={`${s.id}-${s.images.front?.url}-${s.images.back?.url}`} scan={s} onChange={scan.set} /></>
-            : s.status === 'duplicate_review' ? <><Steps at={3} /><DuplicatePanel scan={s} onDone={scan.set} /></>
-              : <><Steps at={5} /><Saved scan={s} /></>}
+        {s.status === 'draft' || s.status === 'processing' ? <><Steps at={s.status === 'draft' ? 0 : 1} /><Reading scan={s} onChange={scan.set} /></>
+          : s.status === 'review_required' || s.status === 'failed' ? <><Steps at={2} /><Review key={`${s.id}-${s.images.front?.url}-${s.images.back?.url}`} scan={s} onChange={scan.set} /></>
+            : s.status === 'duplicate_review' ? <><Steps at={2} /><DuplicatePanel scan={s} onDone={scan.set} /></>
+              : <><Steps at={4} /><Saved scan={s} /></>}
       </>
     )}</Loaded>
   );
@@ -70,9 +81,9 @@ function Photos({ scan, onChange }: { scan: Scan; onChange?: (scan: Scan) => voi
   };
   return (
     <div className="cc-photos">
-      {sidesOf(scan).map((side) => {
+      {(editable ? (['front', 'back'] as const) : sidesOf(scan)).map((side) => {
         const image = scan.images[side];
-        const title = side === 'front' ? 'Front of card' : 'Back of card';
+        const title = side === 'front' ? 'Front of card' : image || !editable ? 'Back of card' : 'Back of card (optional)';
         return (
           <figure key={side}>
             <figcaption>{title}</figcaption>
@@ -94,14 +105,26 @@ function Photos({ scan, onChange }: { scan: Scan; onChange?: (scan: Scan) => voi
 }
 
 function Reading({ scan, onChange }: { scan: Scan; onChange: (scan: Scan) => void }) {
-  const processing = scan.status === 'processing';
   const complete = sidesOf(scan).every((s) => scan.images[s]);
+  if (scan.status === 'processing') {
+    const steps: [string, 'done' | 'now' | 'next'][] = [['Photos captured', 'done'], ['Reading the text', 'now'], ['Ready to check', 'next']];
+    return (
+      <div className="cc-reading-card" role="status">
+        {scan.images.front && <img className="cc-reading-photo" src={scan.images.front.url} alt="The card being read" />}
+        <h2>Reading your card</h2>
+        <p>The details appear here when they are ready. You can scan the next card meanwhile: this one waits under Needs review.</p>
+        <ul className="cc-reading-steps">
+          {steps.map(([label, state]) => <li key={label} className={`is-${state}`}><span aria-hidden>{state === 'done' ? <i className="bi bi-check-lg" /> : null}</span>{label}</li>)}
+        </ul>
+        <div className="cc-actions"><Link className="lh-btn lh-btn-primary" to="/scan"><i className="bi bi-camera" aria-hidden /> Scan next card</Link><Link className="lh-btn cc-reading-ghost" to="/">Dashboard</Link></div>
+      </div>
+    );
+  }
   return (
     <Card>
-      {processing ? <div className="cc-reading" role="status"><span className="lh-loader-ring" /><h2>Reading the card</h2><p>This can take up to half a minute. You can leave this page and come back from Scan History.</p></div>
-        : <Alert tone="info">{complete ? 'The photos are ready, but the card has not been read yet.' : 'A photo is missing. Add it to continue.'}</Alert>}
+      <Alert tone="info">{complete ? 'The photos are ready, but the card has not been read yet.' : 'A photo is missing. Add it to continue.'}</Alert>
       <Photos scan={scan} onChange={onChange} />
-      {!processing && <div className="cc-actions cc-submit"><Action icon="bi-card-text" disabled={!complete} run={async () => onChange(await post<Scan>(`/scans/${scan.id}/extract`))}>Read card</Action></div>}
+      <div className="cc-actions cc-submit"><Action icon="bi-card-text" disabled={!complete} run={async () => onChange(await post<Scan>(`/scans/${scan.id}/extract`))}>Read card</Action></div>
     </Card>
   );
 }
@@ -127,7 +150,7 @@ function Review({ scan, onChange }: { scan: Scan; onChange: (scan: Scan) => void
   const send = async (approve: boolean) => {
     try {
       const updated = await put<Scan>(`/scans/${scan.id}/review`, { fields, resolvedConflicts: [...resolved], approve });
-      toast(approve ? (updated.status === 'duplicate_review' ? 'Approved. Check the possible match.' : 'Contact saved') : 'Changes saved. This card is still waiting for approval.', approve && updated.status !== 'duplicate_review' ? 'success' : 'info');
+      toast(approve ? (updated.status === 'duplicate_review' ? 'This person may already be saved. Choose what to do.' : 'Contact saved') : 'Changes kept. This card is still waiting under Needs review.', approve && updated.status !== 'duplicate_review' ? 'success' : 'info');
       onChange(updated);
       window.scrollTo(0, 0);
     } catch (error) {
@@ -163,9 +186,9 @@ function Review({ scan, onChange }: { scan: Scan; onChange: (scan: Scan) => void
         </div>
       </div>
       <div className="cc-approve">
-        <span className="cc-muted">Nothing is saved to contacts until you approve.</span>
-        <Action variant="secondary" run={() => send(false)}>Save for later</Action>
-        <Action variant="primary" icon="bi-check-lg" run={() => send(true)}>Approve and save</Action>
+        <span className="cc-muted">Check the details, then save.</span>
+        <Action variant="secondary" run={() => send(false)}>Later</Action>
+        <Action variant="primary" icon="bi-check-lg" run={() => send(true)}>Save contact</Action>
       </div>
     </>
   );

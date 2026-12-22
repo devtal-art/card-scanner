@@ -95,28 +95,42 @@ async function signIn(p: Page, email: string) {
   await p.getByLabel('Email address').fill(email);
   await p.getByLabel('Password').fill('correct horse battery');
   await p.getByRole('button', { name: 'Sign in' }).click();
-  await p.getByRole('heading', { name: 'Dashboard' }).waitFor();
+  await p.locator('h1:text-is("Dashboard"), .cc-scanner').first().waitFor(); // phones open on the camera
 }
 const shot = async (p: Page, name: string, fullPage = true) => { await p.waitForTimeout(250); await p.screenshot({ path: path.join(shots, `${name}.png`), fullPage }); };
 /** The whole table shows without scrolling sideways. */
 const fits = async (p: Page) => { const extra = await p.locator('.lh-table-wrapper').evaluate((e) => e.scrollWidth - e.clientWidth); check(extra <= 0, `The table is ${extra}px too wide`); };
-const upload = (p: Page, side: 'front' | 'back', name: string) => p.getByTestId(`upload-${side}`).setInputFiles(path.join(cards, `${name}.jpg`));
-async function scan(p: Page, front: string, back?: string) {
+/** Choose a photo from the gallery for the side the scanner is waiting for. */
+const upload = (p: Page, name: string) => p.getByTestId('gallery').setInputFiles(path.join(cards, `${name}.jpg`));
+async function capture(p: Page, front: string, back?: string) {
   await p.goto(`${url}/scan`);
-  await p.getByRole('radio', { name: back ? 'Double-sided' : 'Single-sided' }).click();
-  await upload(p, 'front', front);
-  if (back) await upload(p, 'back', back);
-  await p.getByRole('button', { name: 'Read card' }).click();
+  await upload(p, front);
+  await p.getByRole('heading', { name: 'Front captured' }).waitFor();
+  if (back) await addBack(p, 'gallery', back); // the front came from the gallery, so the back does too
+
+  await p.getByRole('button', { name: 'Save card' }).click();
+}
+/** Tapping + opens the same place the front came from at once: no second choice to make. */
+async function addBack(p: Page, from: 'gallery' | 'phone-camera', name: string) {
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: 'Add the back of the card' }).click()]);
+  same(await chooser.element().getAttribute('data-testid'), from, 'where the back is taken from');
+  await chooser.setFiles(path.join(cards, `${name}.jpg`));
+  await p.getByRole('heading', { name: 'Front and back captured' }).waitFor();
+}
+async function scan(p: Page, front: string, back?: string) {
+  await capture(p, front, back);
   await reviewing(p);
 }
 const reviewing = (p: Page) => p.getByRole('heading', { name: 'Check the details' }).waitFor({ timeout: 60_000 });
 const value = (p: Page, label: string) => p.getByLabel(label, { exact: true }).inputValue();
 const values = (p: Page, prefix: string) => p.locator(`input[aria-label^="${prefix}"]`).evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
 const digits = (list: string[]) => list.map((v) => v.replace(/\D/g, ''));
-const approve = (p: Page) => p.getByRole('button', { name: 'Approve and save' }).click();
+const approve = (p: Page) => p.getByRole('button', { name: 'Save contact' }).click();
+const possibleMatch = (p: Page) => p.getByRole('heading', { name: 'Already in your contacts?' }).waitFor();
+const thumb = (p: Page, i: number) => p.locator('.cc-scanner-thumb img').nth(i).getAttribute('src');
 /** Wait until the simulated camera shows the wanted side: the front is white in the middle, the back is green. */
 const showing = (p: Page, side: 'front' | 'back') => p.waitForFunction((wanted) => {
-  const v = document.querySelector<HTMLVideoElement>('.cc-camera video');
+  const v = document.querySelector<HTMLVideoElement>('video');
   if (!v?.videoWidth) return false;
   const c = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
   const g = c.getContext('2d')!;
@@ -140,6 +154,7 @@ try {
     await page.getByText('The email or password is not right.').waitFor();
     await shot(page, '01-login');
     await signIn(page, 'ada@example.com');
+    await page.getByRole('link', { name: 'Scan a card' }).waitFor(); // computers open on the dashboard
     await shot(page, '02-dashboard-empty');
   });
 
@@ -167,37 +182,40 @@ try {
     await shot(page, '06-saved');
   });
 
-  await test('double-sided camera capture: front then back, merged into one contact', async () => {
+  await test('camera capture: the front is read while the back is taken', async () => {
     await page.goto(`${url}/scan`);
-    await page.getByRole('radio', { name: 'Double-sided' }).click();
-    await page.getByRole('button', { name: 'Use camera' }).first().click();
-    for (const side of ['front', 'back'] as const) {
-      await showing(page, side);
-      if (side === 'front') await shot(page, '07-camera', false);
-      if (side === 'front') await showing(page, side);
-      await page.getByRole('button', { name: 'Take photo' }).click();
-      await page.getByRole('button', { name: 'Use photo' }).waitFor();
-      if (side === 'front') await shot(page, '08-camera-taken', false);
-      await page.getByRole('button', { name: 'Use photo' }).click();
-    }
-    await page.getByRole('button', { name: 'Remove' }).nth(1).waitFor();
-    await shot(page, '09-scanner-double');
+    await page.getByText('Front of the card', { exact: true }).waitFor();
+    await showing(page, 'front');
+    await shot(page, '07-camera', false);
+    await showing(page, 'front');
+    await page.getByRole('button', { name: 'Take photo' }).click();
+    await page.getByRole('heading', { name: 'Front captured' }).waitFor();
+    await shot(page, '08-front-captured', false);
+    await page.getByRole('button', { name: 'Add the back of the card' }).click();
+    await page.getByText('Back of the card', { exact: true }).waitFor();
+    // The server reads the front while the back is being photographed.
+    await until(() => Scans.exists({ status: 'draft', 'images.front.read': { $ne: null } }), 'the front to be read early', 60);
+    await showing(page, 'back');
+    await shot(page, '08b-camera-back', false);
+    await page.getByRole('button', { name: 'Take photo' }).click();
+    await page.getByRole('heading', { name: 'Front and back captured' }).waitFor();
+    await shot(page, '09-scanner-double', false);
   });
 
   await test('front and back are retaken and removed separately', async () => {
-    const src = (i: number) => page.locator('.cc-slot-preview img').nth(i).getAttribute('src');
-    const [front, back] = [await src(0), await src(1)];
-    await page.getByRole('button', { name: 'Retake' }).nth(1).click();
-    await showing(page, 'back');
-    await page.getByRole('button', { name: 'Take photo' }).click();
-    await page.getByRole('button', { name: 'Use photo' }).click();
-    await until(async () => (await src(1)) !== back, 'the new back photo');
-    same(await src(0), front, 'front photo');
-    await page.getByRole('button', { name: 'Remove' }).nth(1).click();
-    await page.getByText('Add the back to continue').waitFor();
-    check(await page.getByRole('button', { name: 'Read card' }).isDisabled(), 'Read card should wait for both sides');
-    await upload(page, 'back', '04_back_photo');
-    await page.getByRole('button', { name: 'Read card' }).click();
+    // Compared on the server: the front is sent once, the new back replaces the old one.
+    const draft = () => Scans.findOne({ status: 'draft' }).sort({ createdAt: -1 }).lean();
+    await until(async () => (await draft())?.images.back, 'both photos on the server');
+    const before = (await draft())!;
+    await page.getByRole('button', { name: 'Remove the back photo' }).click();
+    await page.getByRole('heading', { name: 'Front captured' }).waitFor();
+    await page.getByRole('button', { name: 'Add the back of the card' }).click();
+    await upload(page, '04_back_photo');
+    await page.getByRole('heading', { name: 'Front and back captured' }).waitFor();
+    await until(async () => { const b = (await draft())?.images.back?.key; return b && b !== before.images.back!.key; }, 'the new back photo on the server');
+    same((await draft())!.images.front!.key, before.images.front!.key, 'front photo');
+    check(await thumb(page, 1), 'No back preview');
+    await page.getByRole('button', { name: 'Save card' }).click();
     await reviewing(page);
     await shot(page, '10-review-double');
     same([await value(page, 'Full name'), await value(page, 'Company'), await value(page, 'City')], ['Marcus Oyelaran', 'Vantage Logistics Group', 'Bristol'], 'merged fields');
@@ -244,10 +262,12 @@ try {
     await page.getByLabel('City', { exact: true }).fill('York');
     await page.getByLabel('Department', { exact: true }).fill('Purchasing');
     await approve(page);
-    await page.getByRole('heading', { name: 'Possible match' }).waitFor();
+    await possibleMatch(page);
     await page.getByText('Same email', { exact: false }).first().waitFor();
-    await page.getByLabel('Which city to keep').selectOption('new');
     await shot(page, '13-duplicate');
+    await page.getByRole('button', { name: 'Update the existing contact instead' }).click();
+    await page.getByLabel('Which city to keep').selectOption('new');
+    await shot(page, '13b-duplicate-update');
     await page.getByRole('button', { name: 'Update this contact' }).click();
     await page.getByRole('heading', { name: 'Contact updated' }).waitFor();
     const after = await Contacts.findById(before!._id).lean();
@@ -268,44 +288,58 @@ try {
     await page.getByText('North Yorkshire').first().waitFor();
   });
 
-  await test('duplicate: cancel keeps the scan, then save as a new contact', async () => {
+  await test('duplicate: going back keeps the scan, then keep it as a new contact', async () => {
     await scan(page, '10_upside_down');
     same(await value(page, 'Full name'), 'Eleanor Whitcombe', 'name on an upside-down photo');
     const address = page.url();
     await approve(page);
-    await page.getByRole('button', { name: 'Cancel and review later' }).click();
+    await page.getByRole('button', { name: 'Back to the details' }).click();
     await reviewing(page);
     same(await Scans.countDocuments({ _id: address.split('/').pop(), status: 'review_required' }), 1, 'kept scan');
     await approve(page);
-    await page.getByRole('button', { name: 'Save as new contact' }).click();
+    await page.getByRole('button', { name: 'Keep as new contact' }).click();
     await page.getByRole('heading', { name: 'Contact saved' }).waitFor();
     same(await Contacts.countDocuments({ fullName: 'Eleanor Whitcombe' }), 2, 'contacts');
   });
 
+  await test('duplicate: remove the card, and nothing is saved', async () => {
+    await scan(page, '01_photo');
+    const id = page.url().split('/').pop()!;
+    const before = await Contacts.countDocuments();
+    await approve(page);
+    await possibleMatch(page);
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'Remove this card' }).click();
+    await page.getByRole('heading', { name: 'Front captured' }).or(page.getByText('Front of the card', { exact: true })).first().waitFor();
+    same([await Contacts.countDocuments(), await Scans.countDocuments({ _id: id }), await Photos.countDocuments({ _id: { $regex: id } })], [before, 0, 0], 'after removing');
+  });
+
   await test('a photo quality warning does not block the scan', async () => {
+    const drafts = await Scans.countDocuments({ status: 'draft' });
     await page.goto(`${url}/scan`);
-    await page.getByRole('radio', { name: 'Single-sided' }).click();
-    await upload(page, 'front', '07_blurry');
-    await page.locator('.cc-slot .cc-field-check').first().waitFor();
-    check(await page.getByRole('button', { name: 'Read card' }).isEnabled(), 'The warning blocked the scan');
-    await shot(page, '15-quality-warning');
-    await page.getByRole('button', { name: 'Remove' }).click();
+    await upload(page, '07_blurry');
+    await page.locator('.cc-scanner-advice').first().waitFor();
+    check(await page.getByRole('button', { name: 'Save card' }).isEnabled(), 'The warning blocked the scan');
+    await shot(page, '15-quality-warning', false);
+    await page.getByRole('button', { name: 'Remove the front photo' }).click();
+    await page.locator('.cc-scanner').getByRole('link', { name: 'Dashboard' }).click();
+    // Leaving without saving leaves nothing on the server.
+    await until(async () => (await Scans.countDocuments({ status: 'draft' })) === drafts, 'the unsaved scan to be removed');
   });
 
   await test('a large phone photo is made smaller before it is uploaded', async () => {
     const big = await sharp(path.join(cards, '01_photo.jpg')).resize(4600, 3450, { fit: 'cover' }).jpeg({ quality: 100, chromaSubsampling: '4:4:4' }).toBuffer();
     check(big.length > 4 * 1024 * 1024, `The test photo is only ${big.length} bytes`);
     await page.goto(`${url}/scan`);
-    await page.getByRole('radio', { name: 'Single-sided' }).click();
-    await page.getByTestId('upload-front').setInputFiles({ name: 'big.jpg', mimeType: 'image/jpeg', buffer: big });
     const sent = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/images'));
-    await page.getByRole('button', { name: 'Read card' }).click();
+    await page.getByTestId('gallery').setInputFiles({ name: 'big.jpg', mimeType: 'image/jpeg', buffer: big });
     check((await sent).ok(), 'The upload was refused');
+    await page.getByRole('button', { name: 'Save card' }).click();
     const scan = await Scans.findOne().sort({ createdAt: -1 }).lean();
     same(scan?.images.front?.width, 2400, 'photo width');
     const size = (await Photos.findById(scan!.images.front!.key))!.data.length;
     check(size <= 1024 * 1024, `The uploaded photo is ${size} bytes`);
-    await page.getByRole('button', { name: 'Approve' }).first().waitFor({ timeout: 60_000 });
+    await page.getByRole('button', { name: 'Save contact' }).waitFor({ timeout: 60_000 });
     await Scans.deleteOne({ _id: scan!._id });
     await Photos.deleteMany({ _id: { $regex: scan!._id } });
   });
@@ -386,6 +420,11 @@ try {
   await test('team member on a phone: shared contacts, no admin tools, nothing wider than the screen', async () => {
     page = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await signIn(page, 'mo@example.com');
+    await page.getByText('Front of the card', { exact: true }).waitFor();
+    check(page.url().endsWith('/scan'), 'Phones should open on the camera');
+    await shot(page, 'm0-opens-on-camera', false);
+    await page.locator('.cc-scanner').getByRole('link', { name: 'Dashboard' }).click();
+    await page.getByRole('heading', { name: 'Dashboard' }).waitFor();
     for (const [name, where] of [['dashboard', '/'], ['scanner', '/scan'], ['contacts', '/contacts'], ['history', '/history'], ['settings', '/settings']] as const) {
       await page.goto(url + where);
       await page.waitForLoadState('networkidle');
@@ -406,6 +445,36 @@ try {
     await shot(page, 'm3-menu', false);
   });
 
+  await test('no camera on a plain http link: a computer offers a photo, a phone opens its camera app for the back too', async () => {
+    const insecure = async (options: Parameters<typeof open>[0] = {}) => {
+      const p = await open(options);
+      // As plain text: the test runner would otherwise add helpers to the function that do not exist in the page.
+      await p.addInitScript({ content: "Object.defineProperty(window, 'isSecureContext', { get: () => false });" });
+      await signIn(p, 'mo@example.com');
+      await p.goto(`${url}/scan`);
+      return p;
+    };
+    const desk = await insecure();
+    await desk.getByRole('button', { name: 'Choose a photo of the front' }).waitFor();
+    await desk.getByText('only opens the camera on a secure link').waitFor();
+    same(await desk.getByRole('button', { name: /Take a photo/ }).count(), 0, '"Take a photo" buttons on a computer, which would only open files');
+    await shot(desk, '07b-computer-no-camera', false);
+    await upload(desk, '03_photo');
+    await desk.getByRole('heading', { name: 'Front captured' }).waitFor();
+    await addBack(desk, 'gallery', '04_back_photo');
+    await desk.goto(`${url}/contacts`);
+    await desk.context().close();
+
+    const phone = await insecure({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    await phone.getByRole('button', { name: 'Take a photo of the front' }).waitFor();
+    await phone.getByTestId('phone-camera').setInputFiles(path.join(cards, '03_photo.jpg'));
+    await phone.getByRole('heading', { name: 'Front captured' }).waitFor();
+    await addBack(phone, 'phone-camera', '04_back_photo');
+    same(await phone.getByRole('button', { name: 'Take a photo of the back' }).count(), 0, 'a second camera-or-gallery choice');
+    await phone.goto(`${url}/contacts`);
+    await phone.context().close();
+  });
+
   await test('phone: camera capture through to a saved contact', async () => {
     await scan(page, '03_photo');
     check((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, 'The review page is too wide');
@@ -415,15 +484,27 @@ try {
     await page.getByRole('heading', { name: 'Contact saved' }).waitFor();
     await scan(page, '03_flat');
     await approve(page);
-    await page.getByRole('heading', { name: 'Possible match' }).waitFor();
+    await possibleMatch(page);
     check((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, 'The duplicate page is too wide');
     await shot(page, 'm5-duplicate');
     await page.goto(`${url}/scan`);
-    await page.getByRole('radio', { name: 'Single-sided' }).click();
-    await page.getByRole('button', { name: 'Use camera' }).click();
     await showing(page, 'front');
     await shot(page, 'm6-camera', false);
-    await page.getByRole('button', { name: 'Close camera' }).click();
+    await showing(page, 'front');
+    await page.getByRole('button', { name: 'Take photo' }).click();
+    await page.getByRole('heading', { name: 'Front captured' }).waitFor();
+    await shot(page, 'm6b-front-captured', false);
+    await page.getByRole('button', { name: 'Add the back of the card' }).click();
+    await showing(page, 'back');
+    await shot(page, 'm6c-camera-back', false);
+    await page.getByRole('button', { name: 'Take photo' }).click();
+    await page.getByRole('heading', { name: 'Front and back captured' }).waitFor();
+    await shot(page, 'm6d-both-captured', false);
+    await page.getByRole('button', { name: 'Save card' }).click();
+    await page.getByRole('heading', { name: 'Reading your card' }).or(page.getByRole('heading', { name: 'Check the details' })).first().waitFor();
+    await shot(page, 'm6e-reading', false);
+    await reviewing(page);
+    same([await value(page, 'Full name'), await value(page, 'City')], ['Marcus Oyelaran', 'Bristol'], 'fields from the camera');
   });
 
   await test('offline: the app opens, a card is captured, and it uploads after reconnecting', async () => {
@@ -433,13 +514,14 @@ try {
     const before = await Scans.countDocuments();
     await page.context().setOffline(true);
     await page.goto(`${url}/scan`);
-    await page.getByText('Offline', { exact: true }).waitFor();
-    await page.getByRole('radio', { name: 'Single-sided' }).click();
-    await upload(page, 'front', '09_rotated90');
-    await page.getByRole('button', { name: 'Read card' }).click();
+    await page.locator('.cc-scanner').getByText('Offline', { exact: true }).waitFor();
+    await upload(page, '09_rotated90');
+    await page.getByRole('button', { name: 'Save card' }).click();
     await page.getByText('Saved on this device', { exact: false }).waitFor();
+    await page.getByRole('button', { name: '1 waiting' }).click();
     await page.getByRole('heading', { name: 'Waiting to upload (1)' }).waitFor();
     await shot(page, 'm7-offline', false);
+    await page.getByRole('button', { name: 'Close' }).click();
     same(await Scans.countDocuments(), before, 'scans on the server while offline');
     const cached = await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async (k) => (await (await caches.open(k)).keys()).map((r) => r.url)))).flat().filter((u) => u.includes('/api/')));
     same(cached, [], 'API answers in the browser cache');
@@ -451,12 +533,8 @@ try {
   await test('offline: closing the app and opening it later still uploads the capture once', async () => {
     const before = await Scans.countDocuments();
     await page.context().setOffline(true);
-    await page.goto(`${url}/scan`);
-    await page.getByRole('radio', { name: 'Double-sided' }).click();
-    await upload(page, 'front', '04_front');
-    await upload(page, 'back', '04_back');
-    await page.getByRole('button', { name: 'Read card' }).click();
-    await page.getByRole('heading', { name: 'Waiting to upload (1)' }).waitFor();
+    await capture(page, '04_front', '04_back');
+    await page.getByRole('button', { name: '1 waiting' }).waitFor();
     const context = page.context();
     await page.close();
     await context.setOffline(false);
